@@ -1,13 +1,17 @@
 // ==UserScript==
 // @name         Emmaüs Connect – Ma vue calendrier
 // @namespace    perso.emmaus-connect
-// @version      3.0.0
+// @version      3.2.0
 // @description  Vue lisible des créneaux de bénévolat : places, format d'activité, lieu, parcours complets, mes inscriptions.
 // @match        https://site.emmaus-connect.org/benevolat/s/*
 // @run-at       document-start
-// @grant        none
 // @inject-into  page
+// @noframes
+// @updateURL    https://raw.githubusercontent.com/pierreipi/emmaus-connect-ma-vue/main/emmaus-connect-ma-vue.user.js
+// @downloadURL  https://raw.githubusercontent.com/pierreipi/emmaus-connect-ma-vue/main/emmaus-connect-ma-vue.user.js
 // ==/UserScript==
+// Pas de @grant : avec Userscripts (Safari iOS/macOS), un @grant force l'injection en « content »,
+// alors que le script doit tourner dans la page pour lire les réponses du site.
 
 /*
  * Fonctionnement
@@ -42,6 +46,7 @@
     prefs: loadPrefs(),
     formats: [],            // filtre de formats : non mémorisé d'une visite à l'autre
     listDays: 14,
+    filtersOpen: false,
     cursor: startOfDay(new Date()),
     detail: null,
     root: null,
@@ -331,6 +336,8 @@
   const fDay = fmt({ weekday: 'long', day: 'numeric', month: 'long' });
   const fDayShort = fmt({ weekday: 'short', day: 'numeric', month: 'short' });
   const fMonth = fmt({ month: 'long', year: 'numeric' });
+  const fMonthShort = fmt({ month: 'short', year: 'numeric' });
+  const isCompact = () => W.innerWidth < MOBILE;
   const fParts = fmt({ year: 'numeric', month: '2-digit', day: '2-digit' });
   const fNative = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
 
@@ -468,12 +475,50 @@
   a{color:#2563eb}
   .busy{opacity:.5;pointer-events:none}
   .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#111827;color:#fff;padding:9px 14px;border-radius:8px;font-size:13px;z-index:2147483002}
+  .day.compact{all:unset;box-sizing:border-box;cursor:pointer;background:#fff;border:1px solid #e5e7eb;border-radius:8px;min-height:52px;display:flex;flex-direction:column}
+  .day.compact.out{opacity:.45}.day.compact.past{opacity:.45}
+  .day.compact.today{border-color:#111827}
+  .day.compact.sel{background:#111827;border-color:#111827;color:#fff}
+  .day.compact.sel .dnum{color:#fff}
+  .day.compact.hasmine .dnum span{text-decoration:underline;text-decoration-thickness:2px}
+  .dots{display:flex;flex-wrap:wrap;gap:2px;padding:0 4px 5px}
+  .dots i{width:6px;height:6px;border-radius:50%;display:block}
+  .dots b{font-size:9px;line-height:6px}
+  .filters{display:flex;flex-direction:column;gap:8px}
+  .ftoggle,.show-m{display:none}
+  .ftoggle.on{background:#111827;color:#fff;border-color:#111827}
+  /* iPhone / écrans étroits */
   @media (max-width:${MOBILE}px){
-    header{padding:8px 10px} main{padding:8px 10px}
-    .arow{grid-template-columns:70px 1fr;}
-    .arow .pl{grid-column:2;text-align:left}
-    .kv{grid-template-columns:1fr}.kv dt{margin-top:6px}
+    .wrap{padding-top:env(safe-area-inset-top)}
+    header{padding:8px 10px;gap:6px}
+    main{padding:8px 10px calc(80px + env(safe-area-inset-bottom))}
+    button,select{font-size:16px;padding:7px 11px}        /* 16px : évite le zoom automatique de Safari */
+    .row.top{flex-wrap:nowrap;gap:6px}
+    .row.top .spacer{flex:1 1 0;min-width:0}
+    .row.top button{padding:7px 9px}
+    .period{min-width:0;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .month{gap:4px}
+    .dow{text-align:center;padding:0}
+    .hide-m,.upd{display:none}
+    .ftoggle{display:inline-block}
+    .show-m{display:flex}
+    .filters{display:none}.filters.open{display:flex}
+    .chips{flex-direction:column;align-items:flex-start}
     .fam{border-right:none;padding-right:0}
+    .chipf{font-size:14px;padding:6px 12px}
+    .mine-bar{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:2px}
+    .mchip{white-space:nowrap;font-size:13px;padding:5px 9px}
+    .banner{font-size:13px}
+    .arow{grid-template-columns:62px 1fr;padding:10px}
+    .arow .pl{grid-column:2;text-align:left}
+    .arow .ttl{font-size:15px}
+    .modal{padding:0;align-items:stretch}
+    .card{max-width:none;max-height:none;height:100%;border-radius:0;padding:calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom))}
+    .kv{grid-template-columns:1fr}.kv dt{margin-top:6px}
+    .actions{position:sticky;bottom:calc(-16px - env(safe-area-inset-bottom));background:#fff;padding:10px 0;margin-bottom:-6px}
+    .actions button{flex:1}
+    .dchip{font-size:14px;padding:6px 10px}
+    .srow{padding:9px 10px}
   }
   `;
 
@@ -556,24 +601,31 @@
     const period = view === 'month' ? cap(fMonth.format(state.cursor)) : 'Prochains jours';
     const upd = state.updatedAt ? `à jour à ${fTime.format(state.updatedAt)}` : '';
 
+    const nActive = state.formats.length + (p.loc ? 1 : 0);
     wrap.innerHTML = `
       <header>
-        <div class="row">
-          ${view === 'month' ? '<button data-a="prev" title="Mois précédent">‹</button>' : ''}<span class="period">${esc(period)}</span>${view === 'month' ? '<button data-a="next" title="Mois suivant">›</button><button data-a="today">Aujourd\'hui</button>' : ''}
+        <div class="row top">
+          ${view === 'month' ? '<button data-a="prev" title="Mois précédent" aria-label="Mois précédent">‹</button>' : ''}<span class="period ${view === 'list' ? 'hide-m' : ''}">${esc(view === 'month' && isCompact() ? fMonthShort.format(state.cursor) : period)}</span>${view === 'month' ? '<button data-a="next" title="Mois suivant" aria-label="Mois suivant">›</button><button data-a="today" class="hide-m">Aujourd\'hui</button>' : ''}
           <span class="seg"><button data-a="view" data-v="month" class="${view === 'month' ? 'on' : ''}">Mois</button><button data-a="view" data-v="list" class="${view === 'list' ? 'on' : ''}">Liste</button></span>
-          <select data-a="loc" title="Lieu">
-            <option value="">Tous les lieux (${totalLoc})</option>
-            ${LOC_OPTIONS.filter(o => locCounts[o.key] || o.key === p.loc).map(o => `<option value="${o.key}" ${o.key === p.loc ? 'selected' : ''}>${esc(o.label)} (${locCounts[o.key] || 0})</option>`).join('')}
-          </select>
-          <label class="ck"><input type="checkbox" data-a="onlyOpen" ${p.onlyOpen ? 'checked' : ''}> Seulement avec des places</label>
+          <button class="ftoggle ${state.filtersOpen ? 'on' : ''}" data-a="filters" aria-expanded="${state.filtersOpen}">Filtres${nActive ? ` (${nActive})` : ''}</button>
           <span class="spacer"></span>
           <span class="upd">${esc(upd)}</span>
-          <button data-a="refresh" title="Recharger les créneaux">↻</button>
-          <button data-a="close">✕ Calendrier du site</button>
+          <button data-a="refresh" class="hide-m" title="Recharger les créneaux" aria-label="Recharger">↻</button>
+          <button data-a="close" title="Revenir au calendrier du site" aria-label="Revenir au calendrier du site">✕<span class="hide-m"> Calendrier du site</span></button>
         </div>
         ${banner}
         ${mineBar}
-        <div class="row">${formatChips}${activeFilters}</div>
+        <div class="filters ${state.filtersOpen ? 'open' : ''}">
+          <div class="row">
+            <select data-a="loc" title="Lieu">
+              <option value="">Tous les lieux (${totalLoc})</option>
+              ${LOC_OPTIONS.filter(o => locCounts[o.key] || o.key === p.loc).map(o => `<option value="${o.key}" ${o.key === p.loc ? 'selected' : ''}>${esc(o.label)} (${locCounts[o.key] || 0})</option>`).join('')}
+            </select>
+            <label class="ck"><input type="checkbox" data-a="onlyOpen" ${p.onlyOpen ? 'checked' : ''}> Seulement avec des places</label>
+          </div>
+          <div class="row chips">${formatChips}${activeFilters}</div>
+        </div>
+        ${!state.filtersOpen && activeFilters ? `<div class="row show-m">${activeFilters}</div>` : ''}
       </header>
       <main>${view === 'month' ? renderMonth(vis) : renderList(vis)}</main>`;
   }
@@ -597,6 +649,7 @@
     const isCurrentMonth = c.getFullYear() === now.getFullYear() && c.getMonth() === now.getMonth();
     const startD = isCurrentMonth ? mondayOf(now) : mondayOf(first); // pas de semaines déjà passées
     const end = addDays(mondayOf(last), 6);
+    if (isCompact()) return renderMonthCompact(vis, startD, end, c);
     const map = new Map();
     vis.forEach(s => { if (!map.has(s.dayKey)) map.set(s.dayKey, []); map.get(s.dayKey).push(s); });
     const todayK = dayKey(now);
@@ -623,14 +676,48 @@
     let html = '', lastK = '';
     for (const s of items) {
       if (s.dayKey !== lastK) { lastK = s.dayKey; html += `<h3 class="${s.dayKey === todayK ? 'today' : ''}">${s.dayKey === todayK ? 'Aujourd’hui — ' : ''}${esc(cap(fDay.format(s.start)))}</h3>`; }
-      const mine = state.mine.has(s.id);
-      const sub = [showLoc ? s.loc.label : '', s.format.key === 'cours' ? seanceLabel(s) : '', s.prereq && !s.prereq.soft ? '🎓 formation conseillée avant' : ''].filter(Boolean).join(' · ');
-      html += `<button class="arow ${mine ? 'mine' : ''} ${s.open ? '' : 'full'}" style="--c:${s.format.color}" data-a="detail" data-v="${esc(s.id)}">
-        <span class="tm">${fTime.format(s.start)}<small>→ ${fTime.format(s.end)}</small></span>
-        <span><span class="ttl">${esc(s.short)}</span><br><span class="sub">${esc(sub)}</span></span>
-        <span class="pl">${placesText(s, mine)}</span></button>`;
+      html += rowHtml(s, showLoc);
     }
     return `<div class="agenda">${html}${later ? `<button class="more" data-a="more">Afficher ${state.listDays} jours de plus (${later} créneaux plus loin)</button>` : ''}</div>`;
+  }
+
+  function rowHtml(s, showLoc) {
+    const mine = state.mine.has(s.id);
+    const sub = [showLoc ? s.loc.label : '', s.format.key === 'cours' ? seanceLabel(s) : '', s.prereq && !s.prereq.soft ? '🎓 formation conseillée avant' : ''].filter(Boolean).join(' · ');
+    return `<button class="arow ${mine ? 'mine' : ''} ${s.open ? '' : 'full'}" style="--c:${s.format.color}" data-a="detail" data-v="${esc(s.id)}">
+      <span class="tm">${fTime.format(s.start)}<small>→ ${fTime.format(s.end)}</small></span>
+      <span><span class="ttl">${esc(s.short)}</span><br><span class="sub">${esc(sub)}</span></span>
+      <span class="pl">${placesText(s, mine)}</span></button>`;
+  }
+
+  // Mois sur téléphone : une pastille de couleur par créneau, on touche un jour pour voir sa liste en dessous
+  function renderMonthCompact(vis, startD, end, c) {
+    const now = new Date();
+    const todayK = dayKey(now);
+    const map = new Map();
+    vis.forEach(s => { if (!map.has(s.dayKey)) map.set(s.dayKey, []); map.get(s.dayKey).push(s); });
+    const inMonth = k => k.slice(0, 7) === dayKey(c).slice(0, 7);
+    if (!state.selDay || !inMonth(state.selDay)) {
+      // par défaut : le prochain jour du mois qui a encore un créneau à venir
+      const upcoming = [...map.entries()].filter(([k, list]) => inMonth(k) && list.some(s => s.end > now)).map(([k]) => k).sort();
+      state.selDay = upcoming[0] || '';
+    }
+    let html = ['L', 'M', 'M', 'J', 'V', 'S', 'D'].map(x => `<div class="dow">${x}</div>`).join('');
+    for (let d = startD; d <= end; d = addDays(d, 1)) {
+      const k = dayKey(d);
+      const items = map.get(k) || [];
+      const mine = items.some(s => state.mine.has(s.id));
+      const cls = ['day', 'compact', d.getMonth() !== c.getMonth() ? 'out' : '', k === todayK ? 'today' : '', k < todayK ? 'past' : '', k === state.selDay ? 'sel' : '', mine ? 'hasmine' : ''].join(' ');
+      html += `<button class="${cls}" data-a="selday" data-v="${k}" aria-label="${esc(cap(fDay.format(d)))} : ${items.length} créneau${items.length > 1 ? 'x' : ''}">
+        <span class="dnum"><span>${d.getDate()}</span></span>
+        <span class="dots">${items.slice(0, 12).map(s => `<i style="background:${s.format.color}"></i>`).join('')}${items.length > 12 ? '<b>+</b>' : ''}</span></button>`;
+    }
+    const sel = state.selDay ? (map.get(state.selDay) || []) : [];
+    const selDate = state.selDay ? new Date(state.selDay + 'T12:00:00') : null;
+    const below = selDate
+      ? `<div class="agenda"><h3>${esc(cap(fDay.format(selDate)))}</h3>${sel.length ? sel.map(s => rowHtml(s, !state.prefs.loc)).join('') : '<div class="empty" style="padding:16px">Aucun créneau ce jour-là avec ces filtres.</div>'}</div>`
+      : '';
+    return `<div class="month">${html}</div>${below}`;
   }
 
   function renderModal() {
@@ -735,6 +822,8 @@
         render(); return;
       }
       case 'allformats': state.formats = []; render(); return;
+      case 'filters': state.filtersOpen = !state.filtersOpen; render(); return;
+      case 'selday': state.selDay = v; render(); return;
       case 'bannerToggle': el.closest('.banner').classList.toggle('open'); return;
       case 'bannerClose': p.dismissedMsg = v; break;
       case 'detail': state.detail = v; renderModal(); return;
@@ -832,7 +921,7 @@
     if (!fab) {
       fab = document.createElement('button');
       fab.id = 'ecv-fab';
-      fab.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483003;font:600 14px system-ui,sans-serif;background:#111827;color:#fff;border:none;border-radius:999px;padding:11px 16px;box-shadow:0 6px 20px rgba(0,0,0,.25);cursor:pointer';
+      fab.style.cssText = 'position:fixed;right:18px;bottom:calc(18px + env(safe-area-inset-bottom));z-index:2147483003;font:600 14px system-ui,sans-serif;background:#111827;color:#fff;border:none;border-radius:999px;padding:11px 16px;box-shadow:0 6px 20px rgba(0,0,0,.25);cursor:pointer';
       fab.addEventListener('click', () => {
         if (isOpen()) { closeView(); return; }
         // ferme la fenêtre « Inscription » du site si elle est ouverte, puis revient à la vue
@@ -862,6 +951,21 @@
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', updateFab);
   else updateFab();
+
+  // Filet de sécurité : si le script a été injecté après le chargement des créneaux (ça peut arriver avec Safari),
+  // on provoque une requête du calendrier pour récupérer le contexte Aura, puis on recharge les créneaux en lecture.
+  async function fallbackLoad() {
+    await sleep(2500);
+    if (state.shifts) return;
+    if (!state.template) {
+      const next = document.querySelector('button[title="Semaine suivante"]');
+      const prev = document.querySelector('button[title="Semaine précédente"]');
+      if (next && prev) { next.click(); await sleep(1500); prev.click(); await sleep(1500); }
+    }
+    if (!state.shifts) await refresh(true);
+  }
+  if (document.readyState === 'complete') fallbackLoad();
+  else W.addEventListener('load', fallbackLoad);
 
   // Accès console (debug) : ECV.open(), ECV.refresh()
   W.ECV = { open: openView, close: closeView, refresh, jump: jumpToNative, state };

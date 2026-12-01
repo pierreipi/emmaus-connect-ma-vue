@@ -1,0 +1,46 @@
+# Emmaüs Connect – Ma vue calendrier
+
+Userscript qui remplace l'affichage du calendrier bénévole d'Emmaüs Connect
+(`site.emmaus-connect.org/benevolat/s/…`) par une vue plus lisible : places restantes,
+format d'activité, lieu, parcours complets, mes inscriptions. L'inscription se fait
+toujours sur le site.
+
+## Installation sur iPhone / iPad (Safari)
+
+1. Installer l'app gratuite **Userscripts** (App Store, éditeur : Justin Wasack, open source).
+2. Ouvrir l'app une fois et suivre l'assistant (choix du dossier des scripts).
+3. Réglages › Safari › Extensions › **Userscripts** : activer, puis
+   « Autres sites web » › **Autoriser**. On peut aussi limiter l'autorisation
+   à `site.emmaus-connect.org` depuis le bouton « AA » de Safari.
+4. Dans Safari, ouvrir
+   https://raw.githubusercontent.com/pierreipi/emmaus-connect-ma-vue/main/emmaus-connect-ma-vue.user.js
+   puis toucher « AA » › Userscripts › **Installer**.
+5. Ouvrir ton lien de calendrier bénévole habituel : la vue s'affiche par-dessus
+   au bout de quelques secondes. Le bouton « 📅 Ma vue » en bas à droite la rouvre.
+
+**Mises à jour** : Safari › « AA » › Userscripts › vérifier les mises à jour.
+Ce n'est pas automatique pour l'instant dans Userscripts.
+
+## Installation sur ordinateur
+
+- **Chrome / Edge / Firefox** : extension **Violentmonkey**, puis ouvrir l'URL brute du
+  fichier `.user.js` et cliquer sur « Installer ». Sur Chrome, activer aussi
+  « Autoriser les scripts utilisateur » dans les détails de l'extension
+  (chrome://extensions).
+- **Safari macOS** : la même app Userscripts.
+
+## Publier une nouvelle version
+
+1. Modifier le script et augmenter `@version` (ex. 3.2.0 → 3.2.1).
+2. `git commit` puis `git push`.
+3. Sur chaque appareil : « vérifier les mises à jour » dans l'extension.
+
+
+## Confidentialité
+
+- Le script ne contient aucun identifiant : ton `contactKey` reste dans l'adresse
+  de la page.
+- Il ne lit que les réponses que la page reçoit déjà. Le bouton ↻ et la mise à jour
+  après une inscription relancent le chargement du calendrier, en lecture seule.
+- Il n'envoie rien ailleurs que vers le site d'Emmaüs Connect et n'affiche aucun nom
+  d'autre bénévole.
