@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Emmaüs Connect – Ma vue calendrier
 // @namespace    perso.emmaus-connect
-// @version      3.4.0
+// @version      3.5.0
 // @description  Vue lisible des créneaux de bénévolat : places, format d'activité, lieu, parcours complets, mes inscriptions.
 // @match        https://site.emmaus-connect.org/benevolat/s/*
 // @run-at       document-start
@@ -528,7 +528,14 @@
   .day.compact.hasmine{box-shadow:inset 0 0 0 2px #111827}
   .day.compact.sel{background:#111827;border-color:#111827;color:#fff}
   .day.compact .dnum{padding:0;font-size:15px;color:inherit}
-  .day.compact .cnt{font-size:11px;line-height:13px;min-height:13px;opacity:.7}
+  .day.compact .cnt{font-size:11px;line-height:13px;min-height:13px;opacity:.8;display:flex;flex-wrap:wrap;justify-content:center;gap:0 4px;font-weight:600}
+  .legend .lk{width:100%}
+  .site{display:inline-block;border:1px solid #374151;border-radius:4px;padding:0 5px;font-size:11px;line-height:15px;font-weight:600;color:#374151;background:#fff}
+  .site.victoires{background:#374151;color:#fff}
+  .site.other,.site.online{border-style:dashed;font-weight:500}
+  .place{margin:0 0 14px}
+  .placeh{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin:12px 2px 6px;font-size:15px;color:#111827}
+  .placeh .muted{font-size:12px;font-weight:400}
   .dots{display:flex;gap:3px;min-height:6px}
   .dots i,.legend i{width:6px;height:6px;border-radius:50%;display:inline-block}
   .day.compact.sel .dots i{box-shadow:0 0 0 1px #fff}
@@ -683,15 +690,33 @@
     if (sh) sh.scrollTop = keep[1];
   }
 
+  // Le lieu se lit par la forme et le texte : la couleur est réservée à la famille d'activité.
+  const locBadge = s => `<span class="site ${s.loc.group}">${esc(s.loc.short)}</span>`;
+  // Dans une case du mois : V = Victoires, L = La Villette, + = ailleurs ou visio
+  function siteCounts(items) {
+    const n = g => items.filter(s => g.includes(s.loc.group)).length;
+    return [['V', n(['victoires'])], ['L', n(['villette'])], ['+', n(['other', 'online'])]].filter(x => x[1]).map(([k, v]) => `<span>${k}${v}</span>`).join('');
+  }
+  // Créneaux d'un jour regroupés par lieu, les deux sites principaux d'abord
+  function groupedRows(list) {
+    const groups = new Map();
+    LOC_OPTIONS.forEach(o => list.filter(s => s.loc.group === o.key).forEach(s => {
+      const k = o.key === 'other' ? s.loc.label : o.label;
+      if (!groups.has(k)) groups.set(k, []);
+      groups.get(k).push(s);
+    }));
+    return [...groups.entries()].map(([label, items]) => `<section class="place"><h4 class="placeh"><span>📍 ${esc(label)}</span><span class="muted">${items.length} créneau${items.length > 1 ? 'x' : ''}</span></h4>${items.map(s => rowHtml(s, false)).join('')}</section>`).join('');
+  }
+
   function chip(s, showLoc) {
     const mine = state.mine.has(s.id);
     // le titre dit déjà de quoi il s'agit et la couleur donne la famille : pas de libellé de format en plus
-    const meta = [showLoc ? s.loc.short : '', s.format.key === 'cours' ? seanceShort(s) : ''].filter(Boolean).join(' · ');
+    const meta = (showLoc ? locBadge(s) : '') + (s.format.key === 'cours' && s.seance ? ' ' + esc(seanceShort(s)) : '');
     const cls = ['sh', mine ? 'mine' : '', s.open ? '' : 'full'].join(' ');
     const grad = s.prereq && !s.prereq.soft ? ' 🎓' : '';
     return `<button class="${cls}" style="--c:${s.format.color}" data-a="detail" data-v="${esc(s.id)}" title="${esc(s.title + ' — ' + s.format.label + ' — ' + s.loc.label + (grad ? ' — formation conseillée avant' : ''))}">
       <span class="ti"><span class="t">${fTime.format(s.start)}</span> ${esc(s.short)}${grad}</span>
-      <span class="meta"><span class="lo">${esc(meta)}</span><span class="pl">${placesText(s, mine)}</span></span></button>`;
+      <span class="meta"><span class="lo">${meta}</span><span class="pl">${placesText(s, mine)}</span></span></button>`;
   }
 
   function renderMonth(vis) {
@@ -748,13 +773,13 @@
       const cls = ['day', 'compact', k === todayK ? 'today' : '', k < todayK ? 'past' : '', k === state.selDay ? 'sel' : '', mine ? 'hasmine' : ''].join(' ');
       const fams = FAMILIES.filter(f => items.some(s => s.format.fam === f.key));
       html += `<button class="${cls}" data-a="selday" data-v="${k}" aria-pressed="${k === state.selDay}" aria-label="${esc(cap(fDay.format(d)))} : ${items.length} créneau${items.length > 1 ? 'x' : ''}${mine ? ', inscription' : ''}">
-        <span class="dnum">${d.getDate()}</span><span class="dots">${fams.map(f => `<i style="background:${f.color}"></i>`).join('')}</span><span class="cnt">${items.length || ''}</span></button>`;
+        <span class="dnum">${d.getDate()}</span><span class="dots">${fams.map(f => `<i style="background:${f.color}"></i>`).join('')}</span><span class="cnt">${state.prefs.loc ? (items.length || '') : siteCounts(items)}</span></button>`;
     }
-    const legend = `<div class="legend">${FAMILIES.map(f => `<span><i style="background:${f.color}"></i>${esc(f.label)}</span>`).join('')}</div>`;
+    const legend = `<div class="legend">${FAMILIES.map(f => `<span><i style="background:${f.color}"></i>${esc(f.label)}</span>`).join('')}${state.prefs.loc ? '' : '<span class="lk"><b>V</b> Victoires · <b>L</b> La Villette · <b>+</b> ailleurs ou visio</span>'}</div>`;
     const sel = state.selDay ? (map.get(state.selDay) || []) : [];
     const selDate = state.selDay ? new Date(state.selDay + 'T12:00:00') : null;
     const below = selDate
-      ? `<div class="agenda"><h3>${esc(cap(fDay.format(selDate)))}</h3>${sel.length ? sel.map(s => rowHtml(s, !state.prefs.loc)).join('') : '<div class="empty" style="padding:16px">Aucun créneau ce jour-là avec ces filtres.</div>'}</div>`
+      ? `<div class="agenda"><h3>${esc(cap(fDay.format(selDate)))}</h3>${sel.length ? groupedRows(sel) : '<div class="empty" style="padding:16px">Aucun créneau ce jour-là avec ces filtres.</div>'}</div>`
       : '';
     return `<div class="month">${html}</div>${legend}${below}`;
   }
