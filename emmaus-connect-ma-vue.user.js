@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Emmaüs Connect – Ma vue calendrier
 // @namespace    perso.emmaus-connect
-// @version      3.3.1
+// @version      3.4.0
 // @description  Vue lisible des créneaux de bénévolat : places, format d'activité, lieu, parcours complets, mes inscriptions.
 // @match        https://site.emmaus-connect.org/benevolat/s/*
 // @run-at       document-start
@@ -47,7 +47,6 @@
     template: null,
     prefs: loadPrefs(),
     formats: [],            // filtre de formats : non mémorisé d'une visite à l'autre
-    listDays: 14,
     filtersOpen: false,
     cursor: startOfDay(new Date()),
     detail: null,
@@ -57,7 +56,7 @@
   };
 
   // ---------------------------------------------------------------- préférences
-  function defaults() { return { loc: '', onlyOpen: true, view: '', dismissedMsg: '' }; }
+  function defaults() { return { loc: '', onlyOpen: true, dismissedMsg: '' }; }
   function loadPrefs() {
     try { return Object.assign(defaults(), JSON.parse(localStorage.getItem(PREFS_KEY) || '{}')); }
     catch (e) { return defaults(); }
@@ -65,7 +64,6 @@
   function savePrefs() {
     try { localStorage.setItem(PREFS_KEY, JSON.stringify(state.prefs)); } catch (e) { /* stockage indisponible */ }
   }
-  const currentView = () => state.prefs.view || (W.innerWidth < MOBILE ? 'list' : 'month');
 
   // ---------------------------------------------------------------- capture Aura
   const oOpen = XMLHttpRequest.prototype.open;
@@ -229,24 +227,24 @@
   // Formats : le site range parcours, ateliers et perm co sous le même type, on les sépare via la catégorie.
   // Couleurs par famille (modèle Emmaüs Connect : accompagner / accueillir & équiper / se former / vie bénévole).
   const FAMILIES = [
-    { key: 'accompagner', label: 'Accompagner' },
-    { key: 'equiper', label: 'Accueillir & équiper' },
-    { key: 'former', label: 'Pour toi' },
-    { key: 'collectif', label: 'Entre bénévoles' },
+    { key: 'accompagner', label: 'Accompagner', color: '#1d6fd8' },
+    { key: 'equiper', label: 'Accueillir & équiper', color: '#d9730d' },
+    { key: 'former', label: 'Pour toi', color: '#0f8a5f' },
+    { key: 'collectif', label: 'Entre bénévoles', color: '#a23fb5' },
   ];
   const FORMATS = [
-    { key: 'cours', fam: 'accompagner', tag: 'Parcours', label: 'Parcours (cours en groupe)', color: '#3730a3', test: (t, c) => /^parcours/.test(c) },
-    { key: 'atelier', fam: 'accompagner', tag: 'Atelier', label: 'Ateliers ponctuels', color: '#7c83f0', test: (t, c, ti) => /accompagnement/.test(t) && (/atelier/.test(c) || /atelier/.test(ti)) },
-    { key: 'permco', fam: 'accompagner', tag: 'Perm co', label: 'Permanences connectées (individuel)', color: '#0ea5e9', test: (t, c) => /permanence/.test(c) },
-    { key: 'accueil', fam: 'equiper', tag: 'Accueil', label: 'Accueil & comptoir', color: '#f59e0b', test: (t, c) => /^accueil/.test(t) && !/rdv/.test(c) },
-    { key: 'rdv', fam: 'equiper', tag: 'RDV', label: 'RDV d’inscription', color: '#ea580c', test: t => /^accueil/.test(t) },
-    { key: 'recond', fam: 'equiper', tag: 'Recond.', label: 'Reconditionnement d’ordinateurs', color: '#92400e', test: t => /reemploi/.test(t) },
-    { key: 'formation', fam: 'former', tag: 'Formation', label: 'Formations', color: '#15803d', test: t => /formation metier/.test(t) },
-    { key: 'immersion', fam: 'former', tag: 'Immersion', label: 'Immersion (découverte)', color: '#4ade80', test: (t, c) => /integration/.test(t) && /immersion/.test(c) },
-    { key: 'ambassadeur', fam: 'collectif', tag: 'Accueil nouv.', label: 'Accueil des nouveaux bénévoles', color: '#f472b6', test: t => /ambassad|integration/.test(t) },
-    { key: 'collectif', fam: 'collectif', tag: 'Collectif', label: 'Vie bénévole', color: '#be185d', test: t => /temps collectif|organisation interne/.test(t) },
+    { key: 'cours', fam: 'accompagner', tag: 'Parcours', label: 'Parcours (cours en groupe)', color: '#1d6fd8', test: (t, c) => /^parcours/.test(c) },
+    { key: 'atelier', fam: 'accompagner', tag: 'Atelier', label: 'Ateliers ponctuels', color: '#1d6fd8', test: (t, c, ti) => /accompagnement/.test(t) && (/atelier/.test(c) || /atelier/.test(ti)) },
+    { key: 'permco', fam: 'accompagner', tag: 'Perm co', label: 'Permanences connectées (individuel)', color: '#1d6fd8', test: (t, c) => /permanence/.test(c) },
+    { key: 'accueil', fam: 'equiper', tag: 'Accueil', label: 'Accueil & comptoir', color: '#d9730d', test: (t, c) => /^accueil/.test(t) && !/rdv/.test(c) },
+    { key: 'rdv', fam: 'equiper', tag: 'RDV', label: 'RDV d’inscription', color: '#d9730d', test: t => /^accueil/.test(t) },
+    { key: 'recond', fam: 'equiper', tag: 'Recond.', label: 'Reconditionnement d’ordinateurs', color: '#d9730d', test: t => /reemploi/.test(t) },
+    { key: 'formation', fam: 'former', tag: 'Formation', label: 'Formations', color: '#0f8a5f', test: t => /formation metier/.test(t) },
+    { key: 'immersion', fam: 'former', tag: 'Immersion', label: 'Immersion (découverte)', color: '#0f8a5f', test: (t, c) => /integration/.test(t) && /immersion/.test(c) },
+    { key: 'ambassadeur', fam: 'collectif', tag: 'Accueil nouv.', label: 'Accueil des nouveaux bénévoles', color: '#a23fb5', test: t => /ambassad|integration/.test(t) },
+    { key: 'collectif', fam: 'collectif', tag: 'Collectif', label: 'Vie bénévole', color: '#a23fb5', test: t => /temps collectif|organisation interne/.test(t) },
   ];
-  const OTHER_FORMAT = { key: 'autre', fam: 'collectif', tag: 'Autre', label: 'Autre', color: '#64748b' };
+  const OTHER_FORMAT = { key: 'autre', fam: 'collectif', tag: 'Autre', label: 'Autre', color: '#a23fb5' };
   const FORMAT_BY_KEY = Object.fromEntries([...FORMATS, OTHER_FORMAT].map(f => [f.key, f]));
   function formatOf(type, cat, title) {
     const t = fold(type), c = fold(cat), ti = fold(title);
@@ -277,6 +275,14 @@
       .replace(/\s*[-–]\s*[-–]\s*/g, ' - ')
       .replace(/\s{2,}/g, ' ').trim();
     return s || String(t).trim();
+  }
+
+  // Un même type d'activité porte toujours le même nom dans les listes. Le titre du site reste entier dans la fiche.
+  const CANON = { permco: 'Permanence connectée', accueil: 'Accueil & comptoir', rdv: 'RDV d’inscription', recond: 'Reconditionnement', immersion: 'Immersion' };
+  function displayTitle(s) {
+    if (CANON[s.format.key]) return CANON[s.format.key];
+    const c = shortTitle(s.title).replace(/\s*\([^)]*pr[ée]requis[^)]*\)/gi, '').trim() || s.title;
+    return cap(c === c.toUpperCase() ? c.toLowerCase() : c);
   }
 
   function htmlToText(html) {
@@ -315,7 +321,7 @@
         end: new Date(start.getTime() + dur * 3600e3),
         dur,
         title,
-        short: shortTitle(title),
+        short: '',
         type, cat,
         format: formatOf(type, cat, title),
         loc: normLoc(j),
@@ -327,9 +333,10 @@
         desc: htmlToText(s.GW_Volunteers__Description__c || j.GW_Volunteers__Description__c || ''),
         dayKey: dayKey(start),
       };
+      sh.short = displayTitle(sh);
       sh.prereq = prereqOf(sh);
       return sh;
-    }).filter(s => !isNaN(s.start)).sort((a, b) => a.start - b.start);
+    }).filter(s => !isNaN(s.start)).sort((a, b) => a.start - b.start || a.loc.short.localeCompare(b.loc.short, 'fr') || a.short.localeCompare(b.short, 'fr'));
     state.byJob = new Map();
     state.shifts.forEach(s => { if (!state.byJob.has(s.jobId)) state.byJob.set(s.jobId, []); state.byJob.get(s.jobId).push(s); });
     // Dans certains parcours (ex. 50h), le « numéro de séance » est répété sur plusieurs jours : c'est en fait une semaine
@@ -370,8 +377,8 @@
   const fLong = fmt({ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
   const fDay = fmt({ weekday: 'long', day: 'numeric', month: 'long' });
   const fDayShort = fmt({ weekday: 'short', day: 'numeric', month: 'short' });
-  const fMonth = fmt({ month: 'long', year: 'numeric' });
   const fMonthShort = fmt({ month: 'short', year: 'numeric' });
+  const fMonth = fmt({ month: 'long', year: 'numeric' });
   const isCompact = () => W.innerWidth < MOBILE;
   const fParts = fmt({ year: 'numeric', month: '2-digit', day: '2-digit' });
   const fNative = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -510,48 +517,56 @@
   a{color:#2563eb}
   .busy{opacity:.5;pointer-events:none}
   .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#111827;color:#fff;padding:9px 14px;border-radius:8px;font-size:13px;z-index:2147483002}
-  .day.compact{all:unset;box-sizing:border-box;cursor:pointer;background:#fff;border:1px solid #e5e7eb;border-radius:8px;min-height:52px;display:flex;flex-direction:column}
-  .day.compact.out{opacity:.45}.day.compact.past{opacity:.45}
+  button:disabled{opacity:.35;cursor:default}
+  .ico{min-width:36px;padding:5px 0;text-align:center}
+  .ftoggle{white-space:nowrap;flex:none;display:inline-flex;align-items:center;height:40px}
+  .badge{display:inline-block;min-width:20px;margin-left:7px;border-radius:999px;background:#111827;color:#fff;font-size:12px;line-height:20px;text-align:center}
+  .mtop{display:flex;align-items:center;gap:6px;margin-bottom:10px}
+  .day.compact{all:unset;box-sizing:border-box;cursor:pointer;background:#fff;border:1px solid #e5e7eb;border-radius:8px;min-height:54px;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:5px 0}
+  .day.compact.past{opacity:.4}
   .day.compact.today{border-color:#111827}
+  .day.compact.hasmine{box-shadow:inset 0 0 0 2px #111827}
   .day.compact.sel{background:#111827;border-color:#111827;color:#fff}
-  .day.compact.sel .dnum{color:#fff}
-  .day.compact.hasmine .dnum span{text-decoration:underline;text-decoration-thickness:2px}
-  .dots{display:flex;flex-wrap:wrap;gap:2px;padding:0 4px 5px}
-  .dots i{width:6px;height:6px;border-radius:50%;display:block}
-  .dots b{font-size:9px;line-height:6px}
-  .filters{display:flex;flex-direction:column;gap:8px}
-  .ftoggle,.show-m{display:none}
-  .ftoggle.on{background:#111827;color:#fff;border-color:#111827}
+  .day.compact .dnum{padding:0;font-size:15px;color:inherit}
+  .day.compact .cnt{font-size:11px;line-height:13px;min-height:13px;opacity:.7}
+  .dots{display:flex;gap:3px;min-height:6px}
+  .dots i,.legend i{width:6px;height:6px;border-radius:50%;display:inline-block}
+  .day.compact.sel .dots i{box-shadow:0 0 0 1px #fff}
+  .legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:#4b5563;margin:10px 2px}
+  .legend i{width:9px;height:9px;margin-right:5px}
+  .foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-top:22px;font-size:13px}
+  .sheetbg{position:absolute;inset:0;background:rgba(17,24,39,.45);display:flex;align-items:flex-end}
+  .sheet{background:#fff;width:100%;max-height:85%;overflow:auto;border-radius:16px 16px 0 0;padding:16px 16px 0;display:flex;flex-direction:column;gap:12px}
+  .sheet h2{margin:0;font-size:18px}
+  .sheet>*{flex:none}
   /* iPhone / écrans étroits */
   @media (max-width:${MOBILE}px){
     .wrap{padding-top:env(safe-area-inset-top)}
-    header{padding:8px 10px;gap:6px}
-    main{padding:8px 10px calc(80px + env(safe-area-inset-bottom))}
+    main{padding:10px 12px calc(80px + env(safe-area-inset-bottom))}
     button,select{font-size:16px;padding:7px 11px}        /* 16px : évite le zoom automatique de Safari */
-    .row.top{flex-wrap:nowrap;gap:6px}
-    .row.top .spacer{flex:1 1 0;min-width:0}
-    .row.top button{padding:7px 9px}
-    .period{min-width:0;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .period{min-width:0;font-size:17px;white-space:nowrap}
+    .mtop{gap:4px}
+    .mtop .ico{min-width:40px;height:40px;padding:0}
     .month{gap:4px}
     .dow{text-align:center;padding:0}
-    .hide-m,.upd{display:none}
-    .ftoggle{display:inline-block}
-    .show-m{display:flex}
-    .filters{display:none}.filters.open{display:flex}
-    .chips{flex-direction:column;align-items:flex-start}
+    .chips{display:flex;flex-direction:column;align-items:flex-start;gap:12px}
     .fam{border-right:none;padding-right:0}
     .chipf{font-size:14px;padding:6px 12px}
-    .mine-bar{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:2px}
-    .mchip{white-space:nowrap;font-size:13px;padding:5px 9px}
+    .mine-bar{margin-bottom:10px;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:2px}
+    .mine-bar .lbl{display:none}
+    .mchip::before{content:'✓ ';font-weight:700}
+    .mchip{flex:none;white-space:nowrap;font-size:13px;padding:5px 9px}
     .banner{font-size:13px}
-    .arow{grid-template-columns:62px 1fr;padding:10px}
-    .arow .pl{grid-column:2;text-align:left}
+    .arow{grid-template-columns:56px minmax(0,1fr) auto;padding:10px}
     .arow .ttl{font-size:15px}
     .modal{padding:0;align-items:stretch}
     .card{max-width:none;max-height:none;height:100%;border-radius:0;padding:calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom))}
     .kv{grid-template-columns:1fr}.kv dt{margin-top:6px}
     .actions{position:sticky;bottom:calc(-16px - env(safe-area-inset-bottom));background:#fff;padding:10px 0;margin-bottom:-6px}
-    .actions button{flex:1}
+    .sheet .actions{bottom:0;margin:0;padding-bottom:calc(14px + env(safe-area-inset-bottom))}
+    .actions button{flex:1;white-space:nowrap;padding:10px 8px}
+    .actions .primary{flex:2}
+    .sheet .famlabel{width:100%}
     .dchip{font-size:14px;padding:6px 10px}
     .srow{padding:9px 10px}
   }
@@ -590,7 +605,7 @@
   function placesText(s, mine) {
     if (mine) return '✓ inscrit·e';
     if (s.volLeft > 0) return `${s.volLeft} pl.`;
-    if (s.afLeft > 0) return `anim. ${s.afLeft} pl.`;
+    if (s.afLeft > 0) return `${s.afLeft} pl. anim.`;
     return 'complet';
   }
 
@@ -599,11 +614,10 @@
     const wrap = state.root.querySelector('.wrap');
     const p = state.prefs;
     if (!state.shifts) {
-      wrap.innerHTML = `<header><div class="row"><span class="spacer"></span><button data-a="close">✕ Calendrier du site</button></div></header>
+      wrap.innerHTML = `<header><div class="row"><span class="spacer"></span>${APP ? '' : '<button data-a="close">Calendrier du site</button>'}</div></header>
         <main><div class="empty">Les créneaux ne sont pas encore chargés.<br><br><button data-a="refresh">↻ Charger les créneaux</button><br><br><small>Si rien ne vient, recharge la page.</small></div></main>`;
       return;
     }
-    const view = currentView();
     const vis = visibleShifts();
     const locCounts = countBy(s => s.loc.group, 'loc');
     const fmtCounts = countBy(s => s.format.key, 'format');
@@ -611,12 +625,12 @@
     const immHidden = hasDoneImmersion();
 
     const formatChips = FAMILIES.map(fam => {
-      const items = [...FORMATS, OTHER_FORMAT].filter(f => f.fam === fam.key && fmtCounts[f.key]);
+      const items = [...FORMATS, OTHER_FORMAT].filter(f => f.fam === fam.key && (fmtCounts[f.key] || state.formats.includes(f.key)));
       if (!items.length) return '';
       const chips = items.map(f => {
         const sel = state.formats.includes(f.key);
         const hid = !state.formats.length && f.key === 'immersion' && immHidden;
-        return `<button class="chipf ${sel ? 'sel' : ''} ${hid ? 'hid' : ''}" style="--c:${f.color}" data-a="format" data-v="${f.key}" aria-pressed="${sel}" title="${hid ? 'Tu as déjà fait une immersion : masquée par défaut, clique pour l’afficher' : ''}"><span class="dot" style="background:${f.color}"></span>${esc(f.label)} <span class="c">${hid ? 'masquée' : fmtCounts[f.key]}</span></button>`;
+        return `<button class="chipf ${sel ? 'sel' : ''} ${hid ? 'hid' : ''}" style="--c:${f.color}" data-a="format" data-v="${f.key}" aria-pressed="${sel}" title="${hid ? 'Tu as déjà fait une immersion : masquée par défaut, clique pour l’afficher' : ''}"><span class="dot" style="background:${f.color}"></span>${esc(f.label)} <span class="c">${hid ? 'masquée' : fmtCounts[f.key] || 0}</span></button>`;
       }).join('');
       return `<span class="fam"><span class="famlabel">${esc(fam.label)}</span>${chips}</span>`;
     }).join('');
@@ -625,45 +639,48 @@
 
     const now = new Date();
     const myNext = (state.shifts || []).filter(s => state.mine.has(s.id) && s.end > now);
-    const mineBar = `<div class="mine-bar"><span class="lbl">Mes inscriptions :</span>${myNext.length
-      ? myNext.map(s => `<button class="mchip" style="--c:${s.format.color}" data-a="detail" data-v="${esc(s.id)}">${esc(cap(fDayShort.format(s.start)))} ${fTime.format(s.start)} · ${esc(s.format.tag)} · ${esc(s.loc.short)}</button>`).join('')
-      : '<span class="muted">aucune à venir</span>'}</div>`;
+    const mineBar = myNext.length ? `<div class="mine-bar"><span class="lbl">Mes inscriptions</span>${myNext.map(s => `<button class="mchip" style="--c:${s.format.color}" data-a="detail" data-v="${esc(s.id)}">${esc(cap(fDayShort.format(s.start)))} ${fTime.format(s.start)} · ${esc(s.format.tag)} · ${esc(s.loc.short)}</button>`).join('')}</div>` : '';
 
     const msg = state.message;
     const msgHash = msg ? hash(msg) : '';
     const banner = msg && p.dismissedMsg !== msgHash && !messageIsOutdated(msg)
       ? `<div class="banner"><span class="txt">📣 ${esc(msg)}</span><button data-a="bannerToggle" title="Lire tout">⋯</button><button data-a="bannerClose" data-v="${msgHash}" title="Masquer ce message">✕</button></div>` : '';
 
-    const period = view === 'month' ? cap(fMonth.format(state.cursor)) : 'Prochains jours';
     const upd = state.updatedAt ? `à jour à ${fTime.format(state.updatedAt)}` : '';
-
+    const compact = isCompact();
     const nActive = state.formats.length + (p.loc ? 1 : 0);
-    wrap.innerHTML = `
-      <header>
-        <div class="row top">
-          ${view === 'month' ? '<button data-a="prev" title="Mois précédent" aria-label="Mois précédent">‹</button>' : ''}<span class="period ${view === 'list' ? 'hide-m' : ''}">${esc(view === 'month' && isCompact() ? fMonthShort.format(state.cursor) : period)}</span>${view === 'month' ? '<button data-a="next" title="Mois suivant" aria-label="Mois suivant">›</button><button data-a="today" class="hide-m">Aujourd\'hui</button>' : ''}
-          <span class="seg"><button data-a="view" data-v="month" class="${view === 'month' ? 'on' : ''}">Mois</button><button data-a="view" data-v="list" class="${view === 'list' ? 'on' : ''}">Liste</button></span>
-          <button class="ftoggle ${state.filtersOpen ? 'on' : ''}" data-a="filters" aria-expanded="${state.filtersOpen}">Filtres${nActive ? ` (${nActive})` : ''}</button>
-          <span class="spacer"></span>
-          <span class="upd">${esc(upd)}</span>
-          <button data-a="refresh" class="hide-m" title="Recharger les créneaux" aria-label="Recharger">↻</button>
-          <button data-a="close" title="Revenir au calendrier du site" aria-label="Revenir au calendrier du site">✕<span class="hide-m"> Calendrier du site</span></button>
-        </div>
-        ${banner}
-        ${mineBar}
-        <div class="filters ${state.filtersOpen ? 'open' : ''}">
-          <div class="row">
-            <select data-a="loc" title="Lieu">
-              <option value="">Tous les lieux (${totalLoc})</option>
-              ${LOC_OPTIONS.filter(o => locCounts[o.key] || o.key === p.loc).map(o => `<option value="${o.key}" ${o.key === p.loc ? 'selected' : ''}>${esc(o.label)} (${locCounts[o.key] || 0})</option>`).join('')}
-            </select>
-            <label class="ck"><input type="checkbox" data-a="onlyOpen" ${p.onlyOpen ? 'checked' : ''}> Seulement avec des places</label>
-          </div>
+    const atStart = state.cursor.getFullYear() * 12 + state.cursor.getMonth() <= now.getFullYear() * 12 + now.getMonth();
+    const nav = `<button class="ico" data-a="prev" aria-label="Mois précédent" ${atStart ? 'disabled' : ''}>‹</button><span class="period">${esc(cap((W.innerWidth < 380 ? fMonthShort : fMonth).format(state.cursor)))}</span><button class="ico" data-a="next" aria-label="Mois suivant">›</button>`;
+    const locSel = `<select data-a="loc" aria-label="Lieu">
+        <option value="">Tous les lieux (${totalLoc})</option>
+        ${LOC_OPTIONS.filter(o => locCounts[o.key] || o.key === p.loc).map(o => `<option value="${o.key}" ${o.key === p.loc ? 'selected' : ''}>${esc(o.label)} (${locCounts[o.key] || 0})</option>`).join('')}
+      </select>`;
+    const openCk = `<label class="ck"><input type="checkbox" data-a="onlyOpen" ${p.onlyOpen ? 'checked' : ''}> Seulement avec des places</label>`;
+    const oldMain = wrap.querySelector('main'), oldSheet = wrap.querySelector('.sheet');
+    const keep = [oldMain ? oldMain.scrollTop : 0, oldSheet ? oldSheet.scrollTop : 0];
+
+    if (compact) {
+      const sheet = state.filtersOpen ? `<div class="sheetbg" data-a="filters"><div class="sheet" data-stop="1" role="dialog" aria-label="Filtres">
+          <h2>Filtres</h2>${locSel}${openCk}
+          <div class="chips">${formatChips}</div>
+          <div class="actions"><button data-a="clearall" ${nActive ? '' : 'disabled'}>Tout effacer</button><button class="primary" data-a="filters">Voir ${vis.length} créneau${vis.length > 1 ? 'x' : ''}</button></div>
+        </div></div>` : '';
+      wrap.innerHTML = `<main>
+          <div class="mtop">${nav}<span class="spacer"></span><button class="ftoggle" data-a="filters" aria-expanded="${state.filtersOpen}">Filtres<span class="badge" ${nActive ? '' : 'hidden'}>${nActive}</span></button></div>
+          ${banner}${mineBar}
+          ${renderMonth(vis)}
+          <div class="foot"><button data-a="refresh">↻ Actualiser</button><span class="muted">${esc(upd)}</span><button data-a="close">Site d’origine ↗</button></div>
+        </main>${sheet}`;
+    } else {
+      wrap.innerHTML = `<header>
+          <div class="row">${nav}<button data-a="today">Aujourd’hui</button>${locSel}${openCk}<span class="spacer"></span><span class="upd">${esc(upd)}</span><button class="ico" data-a="refresh" title="Recharger les créneaux" aria-label="Recharger">↻</button><button data-a="close">${APP ? 'Site d’origine ↗' : 'Calendrier du site'}</button></div>
+          ${banner}${mineBar}
           <div class="row chips">${formatChips}${activeFilters}</div>
-        </div>
-        ${!state.filtersOpen && activeFilters ? `<div class="row show-m">${activeFilters}</div>` : ''}
-      </header>
-      <main>${view === 'month' ? renderMonth(vis) : renderList(vis)}</main>`;
+        </header><main>${renderMonth(vis)}</main>`;
+    }
+    const m = wrap.querySelector('main'), sh = wrap.querySelector('.sheet');
+    if (m) m.scrollTop = keep[0];
+    if (sh) sh.scrollTop = keep[1];
   }
 
   function chip(s, showLoc) {
@@ -701,25 +718,9 @@
     return `<div class="month">${html}</div>`;
   }
 
-  function renderList(vis) {
-    const now = new Date();
-    const limit = addDays(startOfDay(now), state.listDays);
-    const items = vis.filter(s => s.end >= now && s.start < limit);
-    const later = vis.filter(s => s.start >= limit).length;
-    if (!items.length) return `<div class="empty">Aucun créneau dans les ${state.listDays} prochains jours avec ces filtres.${later ? '<br><br><button data-a="more">Voir plus loin</button>' : ''}</div>`;
-    const todayK = dayKey(now);
-    const showLoc = !state.prefs.loc;
-    let html = '', lastK = '';
-    for (const s of items) {
-      if (s.dayKey !== lastK) { lastK = s.dayKey; html += `<h3 class="${s.dayKey === todayK ? 'today' : ''}">${s.dayKey === todayK ? 'Aujourd’hui — ' : ''}${esc(cap(fDay.format(s.start)))}</h3>`; }
-      html += rowHtml(s, showLoc);
-    }
-    return `<div class="agenda">${html}${later ? `<button class="more" data-a="more">Afficher ${state.listDays} jours de plus (${later} créneaux plus loin)</button>` : ''}</div>`;
-  }
-
   function rowHtml(s, showLoc) {
     const mine = state.mine.has(s.id);
-    const sub = [showLoc ? s.loc.label : '', s.format.key === 'cours' ? seanceLabel(s) : '', s.prereq && !s.prereq.soft ? '🎓 formation conseillée avant' : ''].filter(Boolean).join(' · ');
+    const sub = [showLoc ? s.loc.short : '', s.format.key === 'cours' ? seanceLabel(s) : '', s.prereq && !s.prereq.soft ? '🎓 formation conseillée' : ''].filter(Boolean).join(' · ');
     return `<button class="arow ${mine ? 'mine' : ''} ${s.open ? '' : 'full'}" style="--c:${s.format.color}" data-a="detail" data-v="${esc(s.id)}">
       <span class="tm">${fTime.format(s.start)}<small>→ ${fTime.format(s.end)}</small></span>
       <span><span class="ttl">${esc(s.short)}</span><br><span class="sub">${esc(sub)}</span></span>
@@ -742,18 +743,20 @@
     for (let d = startD; d <= end; d = addDays(d, 1)) {
       const k = dayKey(d);
       const items = map.get(k) || [];
+      if (!inMonth(k)) { html += '<div></div>'; continue; } // les jours d'un autre mois ne sont pas sélectionnables
       const mine = items.some(s => state.mine.has(s.id));
-      const cls = ['day', 'compact', d.getMonth() !== c.getMonth() ? 'out' : '', k === todayK ? 'today' : '', k < todayK ? 'past' : '', k === state.selDay ? 'sel' : '', mine ? 'hasmine' : ''].join(' ');
-      html += `<button class="${cls}" data-a="selday" data-v="${k}" aria-label="${esc(cap(fDay.format(d)))} : ${items.length} créneau${items.length > 1 ? 'x' : ''}">
-        <span class="dnum"><span>${d.getDate()}</span></span>
-        <span class="dots">${items.slice(0, 12).map(s => `<i style="background:${s.format.color}"></i>`).join('')}${items.length > 12 ? '<b>+</b>' : ''}</span></button>`;
+      const cls = ['day', 'compact', k === todayK ? 'today' : '', k < todayK ? 'past' : '', k === state.selDay ? 'sel' : '', mine ? 'hasmine' : ''].join(' ');
+      const fams = FAMILIES.filter(f => items.some(s => s.format.fam === f.key));
+      html += `<button class="${cls}" data-a="selday" data-v="${k}" aria-pressed="${k === state.selDay}" aria-label="${esc(cap(fDay.format(d)))} : ${items.length} créneau${items.length > 1 ? 'x' : ''}${mine ? ', inscription' : ''}">
+        <span class="dnum">${d.getDate()}</span><span class="dots">${fams.map(f => `<i style="background:${f.color}"></i>`).join('')}</span><span class="cnt">${items.length || ''}</span></button>`;
     }
+    const legend = `<div class="legend">${FAMILIES.map(f => `<span><i style="background:${f.color}"></i>${esc(f.label)}</span>`).join('')}</div>`;
     const sel = state.selDay ? (map.get(state.selDay) || []) : [];
     const selDate = state.selDay ? new Date(state.selDay + 'T12:00:00') : null;
     const below = selDate
       ? `<div class="agenda"><h3>${esc(cap(fDay.format(selDate)))}</h3>${sel.length ? sel.map(s => rowHtml(s, !state.prefs.loc)).join('') : '<div class="empty" style="padding:16px">Aucun créneau ce jour-là avec ces filtres.</div>'}</div>`
       : '';
-    return `<div class="month">${html}</div>${below}`;
+    return `<div class="month">${html}</div>${legend}${below}`;
   }
 
   function renderModal() {
@@ -774,9 +777,10 @@
     if (s.format.key === 'cours' && sib.length > 1) {
       const fut = sib.filter(x => x.end >= now);
       const open = fut.filter(x => x.open).length;
-      const dayBtn = x => {
+      const hours = x => `${fTime.format(x.start)}–${fTime.format(x.end)}`;
+      const dayBtn = (x, withTime) => {
         const m = state.mine.has(x.id);
-        return `<button class="dchip ${x.id === s.id ? 'cur' : ''} ${x.end < now ? 'past' : ''} ${x.open ? '' : 'full'}" data-a="detail" data-v="${esc(x.id)}">${esc(cap(fDayShort.format(x.start)))} <span class="pl">${placesText(x, m)}</span></button>`;
+        return `<button class="dchip ${x.id === s.id ? 'cur' : ''} ${x.end < now ? 'past' : ''} ${x.open ? '' : 'full'}" data-a="detail" data-v="${esc(x.id)}">${esc(cap(fDayShort.format(x.start)))}${withTime === true ? ' ' + hours(x) : ''} <span class="pl">${placesText(x, m)}</span></button>`;
       };
       let rows;
       if (s.seanceKind === 'semaine') {
@@ -784,8 +788,8 @@
         const weeks = new Map();
         sib.forEach(x => { const k = x.seance || '?'; if (!weeks.has(k)) weeks.set(k, []); weeks.get(k).push(x); });
         rows = [...weeks.entries()].map(([k, list]) => {
-          const t = list[0];
-          return `<div class="wrow ${list.some(x => x.id === s.id) ? 'cur' : ''}"><div class="wl">Semaine ${esc(k)} <span class="muted">· ${fTime.format(t.start)}–${fTime.format(t.end)}</span></div><div class="wd">${list.map(dayBtn).join('')}</div></div>`;
+          const same = list.every(x => hours(x) === hours(list[0]));
+          return `<div class="wrow ${list.some(x => x.id === s.id) ? 'cur' : ''}"><div class="wl">Semaine ${esc(k)} ${same ? `<span class="muted">· ${hours(list[0])}</span>` : ''}</div><div class="wd">${list.map(x => dayBtn(x, !same)).join('')}</div></div>`;
         }).join('');
       } else {
         rows = sib.map(x => {
@@ -848,17 +852,18 @@
     switch (a) {
       case 'close': closeView(); return;
       case 'refresh': refresh(); return;
-      case 'view': p.view = v; break;
       case 'prev': state.cursor = startOfDay(new Date(state.cursor.getFullYear(), state.cursor.getMonth() - 1, 1)); render(); return;
       case 'next': state.cursor = startOfDay(new Date(state.cursor.getFullYear(), state.cursor.getMonth() + 1, 1)); render(); return;
       case 'today': state.cursor = startOfDay(new Date()); render(); return;
-      case 'more': state.listDays += 14; render(); return;
       case 'format': {
         state.formats = state.formats.includes(v) ? state.formats.filter(x => x !== v) : [...state.formats, v];
         render(); return;
       }
       case 'allformats': state.formats = []; render(); return;
-      case 'filters': state.filtersOpen = !state.filtersOpen; render(); return;
+      case 'clearall': state.formats = []; p.loc = ''; break;
+      case 'filters':
+        if (e.target.closest('[data-stop]') && !e.target.closest('button')) return;
+        state.filtersOpen = !state.filtersOpen; render(); return;
       case 'selday': state.selDay = v; render(); return;
       case 'bannerToggle': el.closest('.banner').classList.toggle('open'); return;
       case 'bannerClose': p.dismissedMsg = v; break;
@@ -981,10 +986,10 @@
   }
 
   W.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && isOpen()) { if (state.detail) { state.detail = null; renderModal(); } else closeView(); }
+    if (e.key === 'Escape' && isOpen()) { if (state.detail) { state.detail = null; renderModal(); } else if (!APP) closeView(); }
   });
   let rz;
-  W.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (!state.prefs.view) render(); }, 200); });
+  W.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { render(); }, 200); });
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', updateFab);
   else updateFab();
