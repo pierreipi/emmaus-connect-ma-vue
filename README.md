@@ -40,7 +40,7 @@ Ce n'est pas automatique pour l'instant dans Userscripts.
 
 - Le script ne contient aucun identifiant : ton `contactKey` reste dans l'adresse
   de la page.
-- Il ne lit que les réponses que la page reçoit déjà. Le bouton ↻ et la mise à jour
-  après une inscription relancent le chargement du calendrier, en lecture seule.
+- Au chargement, il demande lui-même les créneaux et tes inscriptions au site, en lecture seule.
+  Le bouton ↻ et la mise à jour après une inscription refont ces mêmes lectures.
 - Il n'envoie rien ailleurs que vers le site d'Emmaüs Connect et n'affiche aucun nom
   d'autre bénévole.

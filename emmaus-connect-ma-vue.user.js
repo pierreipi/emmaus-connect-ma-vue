@@ -1,24 +1,25 @@
 // ==UserScript==
 // @name         Emmaüs Connect – Ma vue calendrier
 // @namespace    perso.emmaus-connect
-// @version      3.2.0
+// @version      3.3.0
 // @description  Vue lisible des créneaux de bénévolat : places, format d'activité, lieu, parcours complets, mes inscriptions.
 // @match        https://site.emmaus-connect.org/benevolat/s/*
 // @run-at       document-start
-// @inject-into  page
+// @inject-into  content
 // @noframes
 // @updateURL    https://raw.githubusercontent.com/pierreipi/emmaus-connect-ma-vue/main/emmaus-connect-ma-vue.user.js
 // @downloadURL  https://raw.githubusercontent.com/pierreipi/emmaus-connect-ma-vue/main/emmaus-connect-ma-vue.user.js
 // ==/UserScript==
-// Pas de @grant : avec Userscripts (Safari iOS/macOS), un @grant force l'injection en « content »,
-// alors que le script doit tourner dans la page pour lire les réponses du site.
+// Injection en « content » : la CSP du site interdit les scripts inline, donc Safari peut bloquer l'injection
+// dans la page. Le script ne voit alors pas les requêtes du site : il charge lui-même les créneaux, en lecture.
 
 /*
  * Fonctionnement
  * - Le calendrier d'origine charge tous les créneaux au démarrage via l'appel Aura
  *   VolunteerCalendarController.getCalendarData (et tes inscriptions via getShiftsForCurrentUser).
- * - Ce script écoute passivement ces réponses, puis affiche sa propre vue.
- * - ↻ et l'actualisation après une inscription rejouent getCalendarData en lecture seule.
+ * - Ce script appelle ces deux méthodes en lecture, avec le contexte Aura public de la page et le contactKey
+ *   de son adresse, puis affiche sa propre vue. S'il est injecté dans la page, il écoute aussi les réponses du site.
+ * - ↻ et l'actualisation après une inscription rejouent ces mêmes lectures.
  * - L'inscription se fait toujours sur le site : « S'inscrire sur le site » ouvre le bon jour
  *   dans le calendrier d'origine et surligne le créneau.
  * - Aucun nom d'autre bénévole n'est affiché. Rien n'est envoyé ailleurs que vers le site lui-même.
@@ -125,9 +126,37 @@
     } catch (e) { return null; }
   }
 
+  // Contexte Aura : présent dans l'adresse des fichiers /sfsites/l/{…}/ chargés par la page
+  function contextFrom(urls) {
+    const ctx = {};
+    urls.forEach(u => {
+      const m = /\/sfsites\/l\/(%7B.*?%7D)\//i.exec(u);
+      if (!m) return;
+      try {
+        const d = JSON.parse(decodeURIComponent(m[1]));
+        ['mode', 'app', 'fwuid', 'loaded'].forEach(k => { if (d[k] && !ctx[k]) ctx[k] = d[k]; });
+      } catch (e) { /* adresse illisible : on essaie la suivante */ }
+    });
+    return ctx.fwuid && ctx.app && ctx.loaded ? ctx : null;
+  }
+  async function buildTemplate() {
+    let ctx = contextFrom([...document.querySelectorAll('script[src],link[href]')].map(e => e.src || e.href || ''));
+    if (!ctx) {
+      const html = await (await origFetch(location.pathname + location.search, { credentials: 'include' })).text();
+      ctx = contextFrom(html.match(/\/sfsites\/l\/%7B[^"'\s]*/gi) || []);
+    }
+    if (!ctx) return;
+    const p = new URLSearchParams();
+    p.set('aura.context', JSON.stringify({ mode: ctx.mode || 'PROD', fwuid: ctx.fwuid, app: ctx.app, loaded: ctx.loaded, dn: [], globals: {}, uad: true }));
+    p.set('aura.pageURI', location.pathname + location.search);
+    p.set('aura.token', 'null');
+    state.template = { body: p.toString() };
+  }
+
   async function refresh(silent) {
+    if (!state.template) { try { await buildTemplate(); } catch (e) { console.warn('[Ma vue]', e); } }
     if (!state.template) {
-      if (!silent) toast('Change de semaine une fois dans le calendrier du site, puis réessaie (ou recharge la page).');
+      if (!silent) toast('Contexte du site introuvable, recharge la page.');
       return;
     }
     const ck = contactKey();
@@ -148,9 +177,12 @@
         body: bodyStr,
         credentials: 'include',
       });
+      const before = state.updatedAt;
       handleAura(bodyStr, await r.text());
+      if (state.updatedAt === before) throw new Error('réponse du site sans créneaux (HTTP ' + r.status + ')');
       if (!silent) toast('Créneaux mis à jour.');
     } catch (e) {
+      console.warn('[Ma vue]', e);
       if (!silent) toast('Échec de la mise à jour, recharge la page.');
     } finally { setBusy(false); }
   }
@@ -952,20 +984,24 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', updateFab);
   else updateFab();
 
-  // Filet de sécurité : si le script a été injecté après le chargement des créneaux (ça peut arriver avec Safari),
-  // on provoque une requête du calendrier pour récupérer le contexte Aura, puis on recharge les créneaux en lecture.
+  // Chargement autonome, si les réponses du site n'ont pas été interceptées.
   async function fallbackLoad() {
-    await sleep(2500);
-    if (state.shifts) return;
-    if (!state.template) {
-      const next = document.querySelector('button[title="Semaine suivante"]');
-      const prev = document.querySelector('button[title="Semaine précédente"]');
-      if (next && prev) { next.click(); await sleep(1500); prev.click(); await sleep(1500); }
-    }
-    if (!state.shifts) await refresh(true);
+    await sleep(1500);
+    if (state.shifts || !contactKey()) return;
+    await refresh(true);
+    if (!state.shifts) toast('Créneaux non chargés. Touche « Ma vue » puis ↻ pour réessayer.');
   }
   if (document.readyState === 'complete') fallbackLoad();
   else W.addEventListener('load', fallbackLoad);
+
+  // Inscription ou désinscription faite sur le site : visible dans l'adresse de la requête, même sans interception.
+  try {
+    new PerformanceObserver(l => {
+      if (l.getEntries().some(e => /\/sfsites\/aura\?.*VolunteerCalendar\.(registerForShift|cancelRegistrationForShift|registerParticipant)=/.test(e.name))) {
+        setTimeout(() => refresh(true), 600);
+      }
+    }).observe({ type: 'resource' });
+  } catch (e) { /* non pris en charge : ↻ reste disponible */ }
 
   // Accès console (debug) : ECV.open(), ECV.refresh()
   W.ECV = { open: openView, close: closeView, refresh, jump: jumpToNative, state };
