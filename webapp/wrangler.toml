@@ -1,0 +1,13 @@
+name = "ma-vue-benevolat"
+main = "worker.mjs"
+workers_dev = true
+preview_urls = false
+compatibility_date = "2026-11-01"
+[assets]
+directory = "public"
+binding = "ASSETS"
+run_worker_first = ["/api/*"]
+[build]
+command = "cp ../emmaus-connect-ma-vue.user.js public/app.js"
+[observability]
+enabled = false

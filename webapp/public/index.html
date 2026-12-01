@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Ma vue">
+<title>Ma vue bénévolat</title>
+<style>
+  body{margin:0;font:16px/1.5 system-ui,sans-serif;background:#f5f6f8;color:#111827}
+  #setup{max-width:480px;margin:0 auto;padding:max(32px,env(safe-area-inset-top)) 16px}
+  input,button{font:inherit;width:100%;box-sizing:border-box;padding:12px;border-radius:10px;border:1px solid #cbd5e1;margin-top:10px}
+  button{background:#111827;color:#fff;border:0;font-weight:600}
+  #err{color:#b91c1c}
+</style>
+</head>
+<body>
+<form id="setup" hidden>
+  <h1>Ma vue bénévolat</h1>
+  <p>Colle ton lien de calendrier Emmaüs Connect (celui qui contient <code>contactKey</code>). Il reste sur cet appareil.
+  La clé traverse le relais à chaque chargement, sans y être enregistrée.</p>
+  <input id="link" type="url" autocomplete="off" required placeholder="https://site.emmaus-connect.org/benevolat/s/…">
+  <button>Afficher mes créneaux</button>
+  <p id="err" role="alert"></p>
+</form>
+<script src="boot.js"></script>
+</body>
+</html>

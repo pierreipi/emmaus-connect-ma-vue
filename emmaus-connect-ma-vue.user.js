@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Emmaüs Connect – Ma vue calendrier
 // @namespace    perso.emmaus-connect
-// @version      3.3.0
+// @version      3.3.1
 // @description  Vue lisible des créneaux de bénévolat : places, format d'activité, lieu, parcours complets, mes inscriptions.
 // @match        https://site.emmaus-connect.org/benevolat/s/*
 // @run-at       document-start
@@ -35,6 +35,7 @@
   const TZ = 'Europe/Paris';
   const MOBILE = 760;
   const W = window;
+  const APP = W.ECV_APP || null; // défini par la web app (webapp/) : mêmes vues, données via son relais
   const origFetch = W.fetch.bind(W);
 
   const state = {
@@ -118,6 +119,7 @@
   }
 
   function contactKey() {
+    if (APP) return APP.contactKey();
     const fromUrl = new URLSearchParams(location.search).get('contactKey');
     if (fromUrl) return fromUrl;
     try {
@@ -140,6 +142,7 @@
     return ctx.fwuid && ctx.app && ctx.loaded ? ctx : null;
   }
   async function buildTemplate() {
+    if (APP) { state.template = { body: '' }; return; }
     let ctx = contextFrom([...document.querySelectorAll('script[src],link[href]')].map(e => e.src || e.href || ''));
     if (!ctx) {
       const html = await (await origFetch(location.pathname + location.search, { credentials: 'include' })).text();
@@ -171,7 +174,7 @@
     const bodyStr = p.toString();
     setBusy(true);
     try {
-      const r = await origFetch('/benevolat/s/sfsites/aura?r=ecv&other.VolunteerCalendar.getCalendarData=1', {
+      const r = APP ? await APP.load(ck) : await origFetch('/benevolat/s/sfsites/aura?r=ecv&other.VolunteerCalendar.getCalendarData=1', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
         body: bodyStr,
@@ -575,6 +578,7 @@
     render(); renderModal(); updateFab();
   }
   function closeView(keepDetail) {
+    if (APP) { APP.openSite(); return; }
     if (!state.root) return;
     state.root.querySelector('.wrap').hidden = true;
     if (!keepDetail) state.detail = null;
@@ -925,6 +929,7 @@
   }
 
   async function jumpToNative(date, shift) {
+    if (APP) { APP.openSite(); return; }
     closeView(true);
     state.returning = true;
     updateFab();
@@ -949,7 +954,7 @@
   // ---------------------------------------------------------------- bouton flottant
   let fab;
   function updateFab() {
-    if (!document.body) return;
+    if (!document.body || APP) return;
     if (!fab) {
       fab = document.createElement('button');
       fab.id = 'ecv-fab';

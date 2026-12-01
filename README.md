@@ -29,6 +29,16 @@ Ce n'est pas automatique pour l'instant dans Userscripts.
   (chrome://extensions).
 - **Safari macOS** : la même app Userscripts.
 
+## Web app, sans extension
+
+`webapp/` affiche la même vue dans une page ordinaire, via un petit relais Cloudflare Workers :
+https://ma-vue-benevolat.vue-2e3208.workers.dev
+
+- Sur iPhone : ouvrir l'adresse dans Safari, Partager › Sur l'écran d'accueil, puis coller son lien
+  de calendrier dans l'app installée.
+- Le lien reste sur l'appareil. La clé traverse le relais à chaque chargement, sans y être enregistrée.
+- Essai local : `node webapp/dev.mjs`, puis http://localhost:8787. Déploiement : `npx wrangler deploy` dans `webapp/`.
+
 ## Publier une nouvelle version
 
 1. Modifier le script et augmenter `@version` (ex. 3.2.0 → 3.2.1).
@@ -42,5 +52,5 @@ Ce n'est pas automatique pour l'instant dans Userscripts.
   de la page.
 - Au chargement, il demande lui-même les créneaux et tes inscriptions au site, en lecture seule.
   Le bouton ↻ et la mise à jour après une inscription refont ces mêmes lectures.
-- Il n'envoie rien ailleurs que vers le site d'Emmaüs Connect et n'affiche aucun nom
+- Le userscript n'envoie rien ailleurs que vers le site d'Emmaüs Connect et n'affiche aucun nom
   d'autre bénévole.
