@@ -3,7 +3,7 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import worker from './worker.mjs';
 const here = new URL('.', import.meta.url);
-const FILES = { '/': ['public/index.html', 'text/html'], '/boot.js': ['public/boot.js', 'text/javascript'], '/app.js': ['../emmaus-connect-ma-vue.user.js', 'text/javascript'] };
+const FILES = { '/': ['public/index.html', 'text/html'], '/boot.js': ['public/boot.js', 'text/javascript'], '/icon.svg': ['public/icon.svg', 'image/svg+xml'], '/apple-touch-icon.png': ['public/apple-touch-icon.png', 'image/png'], '/app.js': ['../emmaus-connect-ma-vue.user.js', 'text/javascript'] };
 const ASSETS = { fetch: async req => {
   const f = FILES[new URL(req.url).pathname];
   return f ? new Response(await readFile(new URL(f[0], here)), { headers: { 'Content-Type': f[1] + '; charset=utf-8' } }) : new Response('404', { status: 404 });

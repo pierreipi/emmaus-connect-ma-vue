@@ -52,5 +52,6 @@ https://ma-vue-benevolat.vue-2e3208.workers.dev
   de la page.
 - Au chargement, il demande lui-même les créneaux et tes inscriptions au site, en lecture seule.
   Le bouton ↻ et la mise à jour après une inscription refont ces mêmes lectures.
-- Le userscript n'envoie rien ailleurs que vers le site d'Emmaüs Connect et n'affiche aucun nom
-  d'autre bénévole.
+- Le userscript n'envoie rien ailleurs que vers le site d'Emmaüs Connect.
+- Les autres inscrit·es d'un créneau sont affichés en « Prénom I. ». Dans la web app, le relais abrège
+  les noms avant de les envoyer au téléphone.

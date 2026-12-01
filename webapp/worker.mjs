@@ -1,5 +1,5 @@
 // Relais : lit les créneaux d'Emmaüs Connect pour le contactKey fourni par le navigateur. Lecture seule,
-// rien n'est stocké ni journalisé, et seuls les champs affichés sont renvoyés (aucun nom de bénévole).
+// rien n'est stocké ni journalisé, et seuls les champs affichés sont renvoyés (noms des inscrit·es réduits à « Prénom I. »).
 const SITE = 'https://site.emmaus-connect.org';
 const BASE = SITE + '/benevolat/s/';
 const CTRL = 'apex://VolunteerCalendarController/ACTION$';
@@ -10,6 +10,15 @@ const SHIFT = ['Id', 'GW_Volunteers__Start_Date_Time__c', 'GW_Volunteers__Durati
 const JOB = ['Id', 'Name', 'VolunteerActivityType__c', 'VolunteerActivityCategory__c', 'GW_Volunteers__Location_City__c',
   'GW_Volunteers__Location_Zip_Postal_Code__c', 'GW_Volunteers__Location_Street__c', 'LocationName__c', 'GW_Volunteers__Description__c'];
 const pick = (o, keys) => Object.fromEntries(keys.filter(k => o && o[k] != null).map(k => [k, o[k]]));
+
+const shortName = n => {
+  const p = String(n || '').trim().split(/\s+/).filter(Boolean);
+  return p.length > 1 ? `${p[0]} ${p[p.length - 1].charAt(0).toUpperCase()}.` : p[0] || '';
+};
+const hours = s => {
+  const h = s.GW_Volunteers__Volunteer_Hours__r;
+  return (Array.isArray(h) ? h : (h && h.records) || []).map(x => ({ AsObserver__c: !!x.AsObserver__c, ContactDisplayedName__c: shortName(x.ContactDisplayedName__c) }));
+};
 
 let cache = null; // contexte technique public du site, sans donnée personnelle
 async function context(fresh) {
@@ -60,7 +69,7 @@ async function calendar(request, url) {
     return json(200, { actions: [
       { id: 'ecv1;a', state: 'SUCCESS', returnValue: {
         contactInfo: pick(rv.contactInfo || {}, ['calendarMessage']),
-        shiftList: (rv.shiftList || []).map(s => ({ ...pick(s, SHIFT), GW_Volunteers__Volunteer_Job__r: pick(s.GW_Volunteers__Volunteer_Job__r || {}, JOB) })),
+        shiftList: (rv.shiftList || []).map(s => ({ ...pick(s, SHIFT), GW_Volunteers__Volunteer_Hours__r: hours(s), GW_Volunteers__Volunteer_Job__r: pick(s.GW_Volunteers__Volunteer_Job__r || {}, JOB) })),
       } },
       ...(mine ? [{ id: 'ecv2;a', state: 'SUCCESS', returnValue: (mine.returnValue || []).map(h => pick(h, ['GW_Volunteers__Volunteer_Shift__c'])) }] : []),
     ] });

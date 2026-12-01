@@ -1,9 +1,10 @@
 // ==UserScript==
 // @name         Emmaüs Connect – Ma vue calendrier
 // @namespace    perso.emmaus-connect
-// @version      3.5.0
+// @version      3.6.0
 // @description  Vue lisible des créneaux de bénévolat : places, format d'activité, lieu, parcours complets, mes inscriptions.
 // @match        https://site.emmaus-connect.org/benevolat/s/*
+// @icon         https://raw.githubusercontent.com/pierreipi/emmaus-connect-ma-vue/main/webapp/public/icon.svg
 // @run-at       document-start
 // @inject-into  content
 // @noframes
@@ -22,7 +23,7 @@
  * - ↻ et l'actualisation après une inscription rejouent ces mêmes lectures.
  * - L'inscription se fait toujours sur le site : « S'inscrire sur le site » ouvre le bon jour
  *   dans le calendrier d'origine et surligne le créneau.
- * - Aucun nom d'autre bénévole n'est affiché. Rien n'est envoyé ailleurs que vers le site lui-même.
+ * - Les autres inscrit·es apparaissent en « Prénom I. » dans la fiche, comme sur le site mais abrégé. Rien n'est envoyé ailleurs que vers le site lui-même.
  * - Les « prérequis » affichés sont des conseils tirés des descriptions du site, pas des règles officielles.
  */
 (function () {
@@ -300,6 +301,17 @@
     return { text: `${fTime.format(a)} – ${fTime.format(b)}`, src: '15-30 min avant, consigne du site' };
   }
 
+  // « Prénom I. » : le nom complet n'est ni gardé ni affiché
+  function shortName(n) {
+    const p = String(n || '').trim().split(/\s+/).filter(Boolean);
+    if (!p.length) return '';
+    return p[0] + (p.length > 1 ? ' ' + p[p.length - 1].charAt(0).toUpperCase() + '.' : '');
+  }
+  function namesOf(s, anim) {
+    const h = s.GW_Volunteers__Volunteer_Hours__r;
+    return (Array.isArray(h) ? h : (h && h.records) || []).filter(x => !!x.AsObserver__c === anim).map(x => shortName(x.ContactDisplayedName__c)).filter(Boolean);
+  }
+
   function ingestAll(rv) {
     state.message = htmlToText((rv.contactInfo && rv.contactInfo.calendarMessage) || '');
     state.shifts = (rv.shiftList || []).map(s => {
@@ -326,6 +338,7 @@
         format: formatOf(type, cat, title),
         loc: normLoc(j),
         volWanted, volLeft, afWanted, afLeft,
+        names: namesOf(s, false), animNames: namesOf(s, true),
         open: volLeft > 0 || afLeft > 0,
         seance: s.Numero_de_la_seance__c || '',
         theme,
@@ -852,7 +865,9 @@
         <dt>Arrivée</dt><dd>${esc(arr.text)} <small>(${esc(arr.src)})</small></dd>
         <dt>Lieu</dt><dd>${esc(s.loc.label)}${s.loc.addr ? `<br>${esc(s.loc.addr)} · <a href="${maps}" target="_blank" rel="noopener">Plan</a>` : ''}${s.loc.link ? `<br><a href="${esc(s.loc.link)}" target="_blank" rel="noopener">Lien visio</a>` : ''}</dd>
         <dt>Places bénévoles</dt><dd>${esc(vol)}</dd>
+        ${s.names.length ? `<dt>Bénévoles inscrit·es</dt><dd>${esc(s.names.join(', '))}</dd>` : ''}
         ${af ? `<dt>Places anim./form.</dt><dd>${af}</dd>` : ''}
+        ${s.animNames.length ? `<dt>Anim./form.</dt><dd>${esc(s.animNames.join(', '))}</dd>` : ''}
         ${s.seance ? `<dt>${s.seanceKind === 'semaine' ? 'Semaine' : 'Séance'}</dt><dd>n° ${esc(s.seance)}</dd>` : ''}
         ${s.theme ? `<dt>Thématique</dt><dd>${esc(s.theme)}</dd>` : ''}
         ${s.participants ? `<dt>Participants</dt><dd>${esc(s.participants)} inscrits</dd>` : ''}
