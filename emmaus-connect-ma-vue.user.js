@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Emmaüs Connect – Ma vue calendrier
 // @namespace    perso.emmaus-connect
-// @version      5.0.0
+// @version      5.1.0
 // @description  Ton calendrier de bénévole Emmaüs Connect en vue semaine : tes activités, tes lieux, tes créneaux, inscription en un geste.
 // @match        https://site.emmaus-connect.org/benevolat/s/*
 // @icon         https://raw.githubusercontent.com/pierreipi/emmaus-connect-ma-vue/main/webapp/public/icon.svg
@@ -486,7 +486,7 @@
   const isMine = s => state.mine.has(s.id);
   const canTake = s => s.open && s.start > new Date() && !isMine(s);
   // Ce qui t'intéresse : tes activités, tes lieux, avec de la place. Tes inscriptions sont toujours affichées.
-  const relevant = s => isMine(s) || (state.prefs.acts.includes(actOf(s).k) && state.prefs.sites.includes(siteKey(s)) && (s.open || state.prefs.showFull));
+  const relevant = s => isMine(s) || (actOf(s).k !== 'formation' && state.prefs.acts.includes(actOf(s).k) && state.prefs.sites.includes(siteKey(s)) && (s.open || state.prefs.showFull));
 
   const CSS = `
   :host{all:initial}
@@ -511,11 +511,15 @@
   .legend::-webkit-scrollbar{display:none}
   .legend span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
   .legend i{width:10px;height:10px;border-radius:3px;display:inline-block}
-  .summary{max-width:980px;margin:8px auto 2px;display:flex;flex-direction:column;gap:4px}
-  .sm{all:unset;box-sizing:border-box;display:flex;align-items:center;gap:7px;font-size:13.5px;color:#334155;padding:2px 0}
-  .sm i{width:10px;height:10px;border-radius:3px;background:var(--c);flex:none}
-  .sm.go{cursor:pointer;color:#0f172a}
-  .sm.go b{color:#1d4ed8}
+  .summary{max-width:980px;margin:8px auto 2px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+  .pl-l{font-size:12px;color:#64748b;margin-right:2px}
+  .cap{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;font-size:13px;padding:4px 4px 4px 9px;border-radius:999px;background:color-mix(in srgb,var(--c,#0f172a) 9%,#fff);color:#0f172a;white-space:nowrap}
+  .cap i{width:8px;height:8px;border-radius:50%;background:var(--c)}
+  .cap button{all:unset;cursor:pointer;font-weight:700;background:#fff;border-radius:999px;padding:2px 8px}
+  .cap button.alt{font-weight:600;outline:1.5px dashed color-mix(in srgb,var(--c) 60%,#fff);outline-offset:-1.5px}
+  .cap em{font-style:normal;font-size:10.5px;font-weight:700;background:#0f172a;color:#fff;border-radius:4px;padding:0 4px}
+  .cap .off{color:#64748b;padding:2px 6px 2px 0}
+  .cap.form{cursor:pointer;background:#ecfdf5;padding:6px 11px}
   main{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:none}
   .grid{max-width:980px;margin:0 auto;display:grid;padding:0 8px 24px 0}
   .dhead{position:sticky;top:0;z-index:2;background:#fff;text-align:center;padding:6px 0 6px;font-size:12px;color:#64748b;border-bottom:1px solid #eef2f7}
@@ -531,8 +535,11 @@
   .now::before{content:'';position:absolute;left:-4px;top:-5px;width:8px;height:8px;border-radius:50%;background:#ef4444}
   .ev{all:unset;box-sizing:border-box;position:absolute;cursor:pointer;border-radius:7px;padding:3px 4px;overflow:hidden;font-size:11.5px;line-height:1.2;background:color-mix(in srgb,var(--c) 14%,#fff);border-left:3px solid var(--c);color:#0f172a}
   .ev b{display:block;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .ev .p{font-weight:700;color:var(--c);white-space:nowrap}
-  .ev .t{color:#475569;white-space:nowrap}
+  .ev .p{display:block;font-weight:700;color:var(--c);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ev .t{display:block;color:#475569;white-space:nowrap;overflow:hidden}
+  .ev .pg{display:block;font-weight:700;font-size:11px;white-space:nowrap;color:var(--c)}
+  .ev.mine .pg{color:#fff}
+  .ev.full .pg{color:#94a3b8}
   .ev.mine{background:var(--c);color:#fff;border-left-color:#0f172a}
   .ev.mine .p,.ev.mine .t{color:#fff}
   .ev.full{background:repeating-linear-gradient(135deg,#f8fafc 0 5px,#eef2f7 5px 10px);border-left-color:#cbd5e1;color:#94a3b8}
@@ -589,6 +596,7 @@
   .toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#0f172a;color:#fff;padding:10px 14px;border-radius:10px;font-size:14px;z-index:2147483003;max-width:90vw}
   .busy{opacity:.55;pointer-events:none}
   .sync{font-size:11.5px;color:#94a3b8;white-space:nowrap}
+  @media (max-width:359px){ .wk{font-size:18px} .mine-btn{padding:7px 10px;font-size:13px} }
   @media (min-width:${MOBILE}px){ .sheet{border-radius:18px;margin-bottom:24px} .sheet.full{height:calc(100% - 48px);border-radius:18px} }
   `;
 
@@ -675,6 +683,14 @@
     return items;
   }
 
+  // « 4/6 » pour une séance de parcours, « sem. 3 » pour un parcours hebdomadaire
+  function evProgress(s) {
+    if (s.format.key !== 'cours' || !s.seance) return '';
+    const c = state.coh && state.coh.get(s.jobId);
+    if (s.seanceKind === 'semaine') return `sem. ${s.seance}`;
+    return c && c.nTot ? `${s.seance}/${c.nTot}` : `séance ${s.seance}`;
+  }
+
   function evLabel(s) {
     if (s.format.key === 'cours') { const n = /#\s?(\d+)/.exec(s.title); const kind = /pc/i.test(s.cat) ? 'PC' : /smartphone/i.test(s.cat) ? 'Smartphone' : /50h|employ/i.test(s.cat) ? '50h' : 'Parcours'; return `${kind}${n ? ' #' + n[1] : ''}`; }
     if (s.format.key === 'permco') return 'Perm co';
@@ -703,8 +719,8 @@
         const tag = p.sites.length > 1 && siteKey(s) !== 'victoires' ? `<span class="tag">${esc(SITE_TAG[siteKey(s)] || s.loc.short.slice(0, 3))}</span>` : '';
         const places = mine ? '✓' : s.open ? `${s.volLeft} pl.` : 'complet';
         const inner = narrow
-          ? `<span class="p">${esc(mine ? '✓' : s.open ? s.volLeft : '–')}</span>${h > 44 ? `<span class="t">${fTime.format(s.start)}</span>` : ''}`
-          : `<b>${esc(evLabel(s))}</b>${h > 34 ? `<span class="t">${fTime.format(s.start)}</span> ` : ''}<span class="p">${esc(places)}</span>`;
+          ? `${evProgress(s) ? `<span class="pg">${esc(evProgress(s).replace('séance ', 'S'))}</span>` : ''}<span class="p">${esc(mine ? '✓' : s.open ? s.volLeft : '–')}</span>${h > 44 ? `<span class="t">${fTime.format(s.start)}</span>` : ''}`
+          : `<b>${esc(evLabel(s))}</b>${evProgress(s) ? `<span class="pg">${esc(evProgress(s))}</span>` : ''}${h > 34 ? `<span class="t">${fTime.format(s.start)}</span> ` : ''}<span class="p">${esc(places)}</span>`;
         return `<button class="${cls}" style="--c:${a.c};top:${top}px;height:${h}px;left:calc(${it.lane * w}% + 2px);width:calc(${w}% - 4px)" data-a="detail" data-v="${esc(s.id)}" aria-label="${esc(`${evLabel(s)}, ${cap(fDay.format(s.start))} ${fTime.format(s.start)}, ${s.loc.short}, ${placesText(s, mine)}`)}">${tag}${inner}</button>`;
       }).join('');
       const lines = Array.from({ length: h1 - h0 }, (_, i) => `<div class="hl" style="top:${i * pph}px"></div>`).join('');
@@ -721,21 +737,21 @@
     return { html, list, from };
   }
 
-  // Pour chaque activité suivie : combien de places cette semaine, sinon quand est la prochaine (un tap y mène)
-  function weekSummary(list, from) {
-    const end = addDays(from, 7), fut = list.filter(isFuture);
-    const inScope = s => state.prefs.sites.includes(siteKey(s));
-    const chips = ACTS.filter(a => state.prefs.acts.includes(a.k)).map(a => {
-      const n = fut.filter(s => actOf(s) === a && canTake(s)).length;
-      if (n) return `<span class="sm" style="--c:${a.c}"><i></i>${esc(a.l)} : <b>${plural(n, 'créneau', 'créneaux')} avec place</b></span>`;
-      const next = (state.shifts || []).find(s => actOf(s) === a && inScope(s) && canTake(s) && s.start >= end);
-      return next
-        ? `<button class="sm go" style="--c:${a.c}" data-a="gonext" data-v="${esc(next.id)}"><i></i>${esc(a.l)} : complet · prochaine place <b>${esc(fDayShort.format(next.start))}</b> ›</button>`
-        : `<span class="sm" style="--c:${a.c}"><i></i>${esc(a.l)} : rien de libre pour l’instant</span>`;
+  const shortDate = d => { const k = dayKey(d); return k === dayKey(new Date()) ? 'auj.' : k === dayKey(addDays(new Date(), 1)) ? 'demain' : fDayMonth.format(d); };
+  const placeTag = s => SITE_TAG[siteKey(s)] || s.loc.short;
+  // Prochaine place libre par activité suivie (un tap y mène). Si c'est plus tôt hors de tes lieux, une 2e pastille le dit.
+  function nextPills() {
+    const p = state.prefs, all = state.shifts || [];
+    const pills = ACTS.filter(a => a.k !== 'formation' && p.acts.includes(a.k)).map(a => {
+      const mine = all.find(s => actOf(s) === a && p.sites.includes(siteKey(s)) && canTake(s));
+      const alt = all.find(s => actOf(s) === a && !p.sites.includes(siteKey(s)) && canTake(s));
+      const main = mine ? `<button data-a="gonext" data-v="${esc(mine.id)}">${esc(shortDate(mine.start))}</button>` : '<span class="off">complet</span>';
+      const other = alt && (!mine || alt.start < mine.start) ? `<button class="alt" data-a="gonext" data-v="${esc(alt.id)}" title="Plus tôt à ${esc(alt.loc.label)}"><em>${esc(placeTag(alt))}</em> ${esc(shortDate(alt.start))}</button>` : '';
+      return `<span class="cap" style="--c:${a.c}"><i></i>${esc(a.l)}${main}${other}</span>`;
     });
-    const mine = fut.filter(isMine).length;
-    if (mine) chips.push(`<button class="sm go" data-a="minepage"><b>✓ ${plural(mine, 'inscription')} cette semaine</b></button>`);
-    return chips.join('');
+    const f = all.find(s => actOf(s).k === 'formation' && canTake(s));
+    pills.push(`<button class="cap form" data-a="formpage">🎓 Formations ›</button>`);
+    return `<span class="pl-l">Prochaine place</span>${pills.join('')}`;
   }
 
   function render() {
@@ -747,6 +763,7 @@
     }
     const oldMain = wrap.querySelector('main');
     const keep = oldMain ? oldMain.scrollTop : null;
+    state.coh = new Map(cohorts().map(c => [c.jobId, c]));
     const w = renderWeek();
     const to = addDays(w.from, 4);
     const nMine = (state.shifts || []).filter(s => isMine(s) && isFuture(s)).length;
@@ -768,7 +785,7 @@
           ${state.updatedAt && thisWeek ? `<span class="sync">${state.syncing ? 'mise à jour…' : 'à jour à ' + fTime.format(state.updatedAt)}</span>` : ''}
         </div>
         ${state.prefs.sites.length > 1 ? '<div class="legend"><span class="muted">Pointillés : hors Victoires · hachuré : complet</span></div>' : ''}
-        <div class="summary">${weekSummary(w.list, w.from)}</div>
+        <div class="summary">${nextPills()}</div>
         ${state.charteOk === false ? '<div class="note warn" style="max-width:980px;margin:6px auto 0">Le site indique que la charte des bénévoles actualisée n’est pas approuvée : il refusera les inscriptions. <button data-a="close">Ouvrir le site</button></div>' : ''}
       </header>
       <main>${w.html}</main>`;
@@ -948,13 +965,38 @@
     return `<div class="body"><button class="back" data-a="closedetail">‹ Calendrier</button><h2>Mes créneaux</h2>${renderMine()}</div>`;
   }
 
+  function formationsPage() {
+    const groups = [];
+    state.byJob.forEach((list, jobId) => {
+      const s0 = list[0];
+      if (actOf(s0).k !== 'formation') return;
+      const fut = list.filter(isFuture);
+      if (fut.length) groups.push({ jobId, s0, fut, first: fut.find(canTake), unlock: unlockOf(s0) });
+    });
+    groups.sort((a, b) => (a.unlock.key ? 0 : 1) - (b.unlock.key ? 0 : 1) || a.unlock.label.localeCompare(b.unlock.label, 'fr') || ((a.first ? a.first.start : 9e15) - (b.first ? b.first.start : 9e15)));
+    let html = '<div class="note">Les perm co et les parcours ne demandent pas de formation. Celles-ci ouvrent d’autres missions, ou t’aident à démarrer.</div>';
+    let last = '';
+    for (const g of groups) {
+      if (g.unlock.label !== last) { last = g.unlock.label; html += `<h3>${g.unlock.key ? 'Pour ' : ''}${esc(g.unlock.key ? g.unlock.label.charAt(0).toLowerCase() + g.unlock.label.slice(1) : g.unlock.label)}</h3>`; }
+      const others = g.fut.filter(x => canTake(x) && x !== g.first).slice(0, 3);
+      html += `<div class="card">
+        <h4>${esc(shortTitle(g.s0.title))}</h4>
+        <div class="line">📍 ${esc(g.s0.loc.label)}</div>
+        <div class="line">${g.first ? `Première place : <button class="dchip" data-a="detail" data-v="${esc(g.first.id)}"><b>${esc(cap(fDayShort.format(g.first.start)))} ${fTime.format(g.first.start)}</b>${plHtml(g.first)}</button>` : '<span class="muted">Complet pour l’instant</span>'}</div>
+        ${others.length ? `<div class="dates"><span class="muted" style="font-size:13px;align-self:center">Ensuite :</span>${others.map(x => `<button class="dchip" data-a="detail" data-v="${esc(x.id)}">${esc(fDayShort.format(x.start))}</button>`).join('')}</div>` : ''}
+      </div>`;
+    }
+    if (!groups.length) html += '<div class="empty">Aucune formation à venir.</div>';
+    return `<div class="body"><button class="back" data-a="closedetail">‹ Calendrier</button><h2>Formations</h2>${html}</div>`;
+  }
+
   function settingsSheet() {
     const p = state.prefs;
     return `<div class="grab"></div><div class="body">
         <h2>Ce que je veux voir</h2>
         <p class="muted" style="margin:2px 0 8px">Réglé une fois, gardé sur cet appareil. Tes inscriptions restent toujours visibles.</p>
         <h3>Activités</h3>
-        ${ACTS.map(a => `<label class="opt"><input type="checkbox" data-a="act" data-v="${a.k}" ${p.acts.includes(a.k) ? 'checked' : ''}><i style="background:${a.c}"></i>${esc(a.l)}</label>`).join('')}
+        ${ACTS.filter(a => a.k !== 'formation').map(a => `<label class="opt"><input type="checkbox" data-a="act" data-v="${a.k}" ${p.acts.includes(a.k) ? 'checked' : ''}><i style="background:${a.c}"></i>${esc(a.l)}</label>`).join('')}
         <h3>Lieux</h3>
         ${SITE_OPTS.map(o => `<label class="opt"><input type="checkbox" data-a="site" data-v="${o.k}" ${p.sites.includes(o.k) ? 'checked' : ''}>${esc(o.l)}</label>`).join('')}
         <h3>Affichage</h3>
@@ -992,6 +1034,7 @@
     if (d && d.kind === 'job') { const c = cohorts().find(x => x.jobId === d.id); if (c) { sheet = jobSheet(c); full = true; } }
     if (d && d.kind === 'mine') { sheet = minePage(); full = true; }
     if (d && d.kind === 'settings') sheet = settingsSheet();
+    if (d && d.kind === 'formations') { sheet = formationsPage(); full = true; }
     const oldSheet = slot.querySelector('.sheet');
     const keep = oldSheet && state.lastDetail === JSON.stringify(d) ? oldSheet.scrollTop : 0;
     state.lastDetail = JSON.stringify(d);
@@ -1078,6 +1121,7 @@
       case 'goweek': state.cursor = startOfDay(new Date(+v)); render(); return;
       case 'gonext': { const s = state.shifts.find(x => x.id === v); if (s) { state.cursor = mondayOf(s.start); render(); openDetail({ kind: 'shift', id: v }); } return; }
       case 'minepage': state.confirm = null; state.stack = []; state.detail = { kind: 'mine' }; renderModal(); return;
+      case 'formpage': state.stack = []; state.detail = { kind: 'formations' }; renderModal(); return;
       case 'settings': state.stack = []; state.detail = { kind: 'settings' }; renderModal(); return;
       case 'bannerClose': p.dismissedMsg = v; savePrefs(); renderModal(); return;
       case 'detail': openDetail({ kind: 'shift', id: v }); return;
