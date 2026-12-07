@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Emmaüs Connect – Ma vue calendrier
 // @namespace    perso.emmaus-connect
-// @version      5.2.0
+// @version      5.2.1
 // @description  Ton calendrier de bénévole Emmaüs Connect en vue semaine : tes activités, tes lieux, tes créneaux, inscription en un geste.
 // @match        https://site.emmaus-connect.org/benevolat/s/*
 // @icon         https://raw.githubusercontent.com/pierreipi/emmaus-connect-ma-vue/main/webapp/public/icon.svg
@@ -49,6 +49,7 @@
     template: null,
     prefs: loadPrefs(),
     formats: [],            // filtre de formats du calendrier : non mémorisé d'une visite à l'autre
+    freshCohorts: null,     // sessions marquées « nouveau » pendant la visite de la page Parcours
     stack: [],
     syncing: false,
     fromCache: false,
@@ -64,7 +65,7 @@
   };
 
   // ---------------------------------------------------------------- préférences
-  function defaults() { return { loc: '', onlyOpen: true, dismissedMsg: '', acts: ['permco', 'cours', 'atelier'], sites: ['victoires'], showFull: true, ptypes: null, knownJobs: null }; }
+  function defaults() { return { loc: '', onlyOpen: true, dismissedMsg: '', acts: ['permco', 'cours', 'atelier'], sites: ['victoires'], showFull: true, ptypes: null, seenCohorts: null }; }
   function loadPrefs() {
     try { return Object.assign(defaults(), JSON.parse(localStorage.getItem(PREFS_KEY) || '{}')); }
     catch (e) { return defaults(); }
@@ -310,6 +311,51 @@
     return cap(c === c.toUpperCase() ? c.toLowerCase() : c);
   }
 
+  // Les parcours de la Ressourcerie d'Emmaüs Connect (programme public des animateur·ices).
+  // Le planning n'a pas de champ « type » : on le reconnaît à la catégorie et au titre du créneau.
+  // tag : nom court dans les cases du calendrier ; mods : grandes étapes, d'après les fiches de la Ressourcerie.
+  const RESSOURCERIE = 'https://ressourcerie.emmaus-connect.org/';
+  const PARCOURS_TYPES = [
+    {
+      k: 'initiation', name: 'Initiation', tag: 'PC', pitch: 'Premiers pas sur l’ordinateur',
+      match: /initiation|\bpc\b/, page: 'Parcours-d-initiation-2ff9b8a6396380b79f58ee8a3a50f29e',
+      mods: ['Découvrir l’ordinateur, la souris et le clavier', 'Se repérer sur le bureau Windows ou Linux', 'Naviguer et faire une recherche sur Internet', 'Découvrir sa boîte mail', 'Surfer en sécurité'],
+    },
+    {
+      k: 'smartphone', name: 'Smartphone et tablette', tag: 'Smartphone', pitch: 'Prendre en main son smartphone',
+      match: /smartphone|tablette/, page: 'Parcours-Smartphone-Tablette-3669b8a639638004aa75cd346f7f4f3a',
+      mods: ['Prendre en main son smartphone et ses applis', 'Paramétrer et ranger ses équipements', 'Mails, documents et scan', 'WhatsApp et compte Google', 'Surfer en sécurité'],
+    },
+    {
+      k: 'autonomie', name: 'Vers l’autonomie', tag: 'Autonomie', pitch: 'Du niveau débutant au niveau avancé',
+      match: /autonomie/, page: 'Parcours-vers-l-autonomie-2ff9b8a63963802bb404c5742e9110bb',
+      mods: ['Débutant : ordinateur, souris, clavier, bureau', 'Intermédiaire : Internet, mails, fichiers, envoi de documents', 'Avancé : traitement de texte, clé USB, formulaires, sécurité'],
+    },
+    {
+      k: 'employabilite', name: 'Employabilité', tag: '50h', pitch: 'Le numérique pour l’emploi, 50 heures',
+      match: /employab|\b50 ?h\b/, page: 'Parcours-Employabilit-2ff9b8a639638072a345e9901e6e32e4',
+      mods: ['Modules choisis selon le niveau du groupe', 'Recherche d’emploi, y compris avec l’IA', 'Traitement de texte, tableurs, formulaires', 'Démarches en ligne : CAF, impôts, Ameli, Doctolib'],
+    },
+    {
+      k: 'certification', name: 'Vers la certification', tag: 'Certif', pitch: 'Préparer une certification numérique',
+      match: /certif|\bpix\b/, page: 'Parcours-vers-la-certification-2ff9b8a63963804480e4ece0c451597f',
+      mods: ['Les bases de l’autonomie, du débutant à l’avancé', 'Tableurs', 'Tests de connaissances'],
+    },
+    {
+      k: 'sante', name: 'Santé', tag: 'Santé', pitch: 'Les démarches de santé en ligne',
+      match: /sante|ameli|doctolib/, page: 'Parcours-sant-3a09b8a63963807784a5f9396bb0bc6c',
+      mods: ['Son compte Ameli', 'Mon Espace Santé et le partage de données', 'Rendez-vous et téléconsultation sur Doctolib'],
+    },
+  ];
+  // « initiation » est le mot le plus vague (« initiation smartphone ») : il est testé en dernier.
+  const TYPE_MATCH_ORDER = [...PARCOURS_TYPES.slice(1), PARCOURS_TYPES[0]];
+  // la catégorie d'abord (« Parcours Initiation PC ») ; le titre seulement si elle ne dit rien
+  function parcoursType(s) {
+    if (s.format.key !== 'cours') return null;
+    const find = t => TYPE_MATCH_ORDER.find(p => p.match.test(fold(t)));
+    return find(s.cat) || find(s.title) || null;
+  }
+
   function htmlToText(html) {
     if (!html) return '';
     const withBreaks = String(html).replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|li|h\d)>/gi, '\n');
@@ -485,27 +531,10 @@
   const isFuture = s => s.end > new Date();
   const isMine = s => state.mine.has(s.id);
   const canTake = s => s.open && s.start > new Date() && !isMine(s);
-  // Ce qui t'intéresse : tes activités, tes lieux, avec de la place. Tes inscriptions sont toujours affichées.
-  // Catalogue des parcours, d'après la Ressourcerie publique d'Emmaüs Connect (titres des modules)
-  const RESS = 'https://ressourcerie.emmaus-connect.org/';
-  const CATALOG = [
-    { k: 'initiation', l: 'Parcours d’initiation', sub: 'Premiers pas sur l’ordinateur', match: /initiation\s+pc|initiation\s+ordi|parcours d.initiation(?!.*(smartphone|tablette))/, url: 'Parcours-d-initiation-2ff9b8a6396380b79f58ee8a3a50f29e',
-      mods: ['Découvrir l’ordinateur et la souris', 'Utiliser le clavier (initiation, approfondissement)', 'Se repérer sur le bureau Windows ou Linux', 'Naviguer sur Internet', 'Faire une recherche sur Internet', 'Découvrir sa boîte mail', 'Surfer sur internet en sécurité'] },
-    { k: 'smartphone', l: 'Parcours Smartphone-Tablette', sub: 'Prendre en main son smartphone', match: /smartphone|tablette/, url: 'Parcours-Smartphone-Tablette-3669b8a639638004aa75cd346f7f4f3a',
-      mods: ['Prendre en main son smartphone', 'Les applis sur smartphone', 'Paramétrer et ranger ses équipements', 'Surfer sur internet en sécurité', 'Gérer sa boîte mail et ses documents', 'Utiliser WhatsApp', 'Scanner un document', 'Gérer son compte Google'] },
-    { k: 'autonomie', l: 'Parcours vers l’autonomie', sub: 'Débutant → intermédiaire → avancé', match: /autonomie/, url: 'Parcours-vers-l-autonomie-2ff9b8a63963802bb404c5742e9110bb',
-      mods: ['Débutant : ordinateur, souris, clavier, bureau', 'Intermédiaire : internet, mails, fichiers et dossiers, envoi de documents', 'Avancé : traitement de texte, clé USB, formulaires, sécurité'] },
-    { k: 'employabilite', l: 'Parcours Employabilité', sub: 'Le numérique pour l’emploi (50 h)', match: /employabilit|\b50 ?h\b/, url: 'Parcours-Employabilit-2ff9b8a639638072a345e9901e6e32e4',
-      mods: ['Modules à la carte selon le niveau du groupe (débutant à avancé)', 'Utiliser l’IA pour sa recherche d’emploi', 'Tableurs (Google Sheets, LibreOffice Calc), traitement de texte, formulaires', 'Accès aux droits : CAF, impôts ; santé : Ameli, Doctolib'] },
-    { k: 'certification', l: 'Parcours vers la certification', sub: 'Préparer une certification numérique', match: /certif|\bpix\b/, url: 'Parcours-vers-la-certification-2ff9b8a63963804480e4ece0c451597f',
-      mods: ['Mêmes bases que l’autonomie (débutant à avancé)', 'Tableurs (Google Sheets, LibreOffice Calc)', 'Tests de connaissances sur l’ordinateur'] },
-    { k: 'sante', l: 'Parcours santé', sub: 'Les démarches de santé en ligne', match: /sant[ée]|ameli|doctolib/, url: 'Parcours-sant-3a09b8a63963807784a5f9396bb0bc6c',
-      mods: ['Naviguer sur son compte Ameli', 'Découvrir Mon Espace Santé', 'Partager des données de santé', 'Prendre rendez-vous sur Doctolib', 'Faire une téléconsultation sur Doctolib'] },
-  ];
-  const ptypeOf = s => (s.format.key === 'cours' ? CATALOG.find(c => c.match.test(fold(s.cat + ' ' + s.title))) : null);
-  const followedTypes = () => state.prefs.ptypes || CATALOG.map(c => c.k);
-  const relevantType = s => { if (s.format.key !== 'cours') return true; const c = ptypeOf(s); return !c || followedTypes().includes(c.k); };
-  const relevant = s => isMine(s) || (relevantType(s) && actOf(s).k !== 'formation' && state.prefs.acts.includes(actOf(s).k) && state.prefs.sites.includes(siteKey(s)) && (s.open || state.prefs.showFull));
+  // Types de parcours suivis (réglages). null : tous, y compris ceux qui apparaîtront plus tard.
+  const followsType = s => { const t = parcoursType(s); return !t || !state.prefs.ptypes || state.prefs.ptypes.includes(t.k); };
+  // Ce qui t'intéresse : tes activités, tes lieux, tes types de parcours. Tes inscriptions sont toujours affichées.
+  const relevant = s => isMine(s) || (actOf(s).k !== 'formation' && state.prefs.acts.includes(actOf(s).k) && state.prefs.sites.includes(siteKey(s)) && followsType(s) && (s.open || state.prefs.showFull));
 
   const CSS = `
   :host{all:initial}
@@ -612,6 +641,21 @@
   .card h4{margin:0 0 4px;font-size:17px}
   .card .line{font-size:14px;color:#334155;margin-top:3px}
   h3.day{font-size:15px;margin:18px 2px 6px}
+  .cap .lbl{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:5px}
+  .new{font-size:10.5px;font-weight:700;letter-spacing:.02em;background:#7c3aed;color:#fff;border-radius:999px;padding:1px 7px}
+  .intro{margin:2px 0 4px;font-size:14px}
+  .linkbtn{all:unset;cursor:pointer;color:#1d4ed8;text-decoration:underline}
+  .ptype{border-top:1px solid #eef2f7;margin-top:16px;padding-top:2px}
+  .ptype h3{font-size:17px;letter-spacing:-.01em;text-transform:none;color:#0f172a;margin:12px 0 0}
+  .pitch{font-size:13.5px;color:#64748b;margin-bottom:4px}
+  .crow{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;width:100%;padding:10px 2px;border-bottom:1px solid #f1f5f9;font-size:15px}
+  .crow .n{font-size:12.5px;color:#64748b}
+  .prog{margin:8px 0 2px}
+  .prog summary{cursor:pointer;font-size:14px;color:#1d4ed8;padding:4px 0}
+  .later .prog summary{color:#0f172a}
+  .mods{margin:6px 0 6px;padding-left:20px;font-size:14px;line-height:1.5}
+  .ress{font-size:13.5px}
+  .opt.sub{padding-left:30px;font-size:14px}
   .toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#0f172a;color:#fff;padding:10px 14px;border-radius:10px;font-size:14px;z-index:2147483003;max-width:90vw}
   .busy{opacity:.55;pointer-events:none}
   .sync{font-size:11.5px;color:#94a3b8;white-space:nowrap}
@@ -711,7 +755,7 @@
   }
 
   function evLabel(s) {
-    if (s.format.key === 'cours') { const n = /#\s?(\d+)/.exec(s.title); const kind = /pc/i.test(s.cat) ? 'PC' : /smartphone/i.test(s.cat) ? 'Smartphone' : /50h|employ/i.test(s.cat) ? '50h' : 'Parcours'; return `${kind}${n ? ' #' + n[1] : ''}`; }
+    if (s.format.key === 'cours') { const t = parcoursType(s), n = cohortNumber(s); return `${t ? t.tag : 'Parcours'}${n ? ' #' + n : ''}`; }
     if (s.format.key === 'permco') return 'Perm co';
     return s.short;
   }
@@ -766,11 +810,13 @@
       const alt = all.find(s => actOf(s) === a && !p.sites.includes(siteKey(s)) && canTake(s));
       const main = mine ? `<button data-a="gonext" data-v="${esc(mine.id)}">${esc(shortDate(mine.start))}</button>` : '<span class="off">complet</span>';
       const other = alt && (!mine || alt.start < mine.start) ? `<button class="alt" data-a="gonext" data-v="${esc(alt.id)}" title="Plus tôt à ${esc(alt.loc.label)}"><em>${esc(placeTag(alt))}</em> ${esc(shortDate(alt.start))}</button>` : '';
-      return `<span class="cap" style="--c:${a.c}"><i></i>${esc(a.l)}${main}${other}</span>`;
+      // « Parcours » mène au catalogue par type, et signale les sessions nouvellement programmées
+      const fresh = a.k === 'cours' ? newCohortIds().length : 0;
+      const label = a.k === 'cours'
+        ? `<button class="lbl" data-a="ppage">${esc(a.l)}${fresh ? ` <span class="new">${esc(plural(fresh, 'nouveau', 'nouveaux'))}</span>` : ''} ›</button>`
+        : esc(a.l);
+      return `<span class="cap" style="--c:${a.c}"><i></i>${label}${main}${other}</span>`;
     });
-    const f = all.find(s => actOf(s).k === 'formation' && canTake(s));
-    const fresh = newCohorts();
-    pills.push(`<button class="cap form" data-a="ppage" style="background:#f5f3ff">${fresh.length ? `🆕 ${plural(fresh.length, 'nouveau parcours', 'nouveaux parcours')}` : '🧩 Parcours'} ›</button>`);
     pills.push(`<button class="cap form" data-a="formpage">🎓 Formations ›</button>`);
     return `<span class="pl-l">Prochaine place</span>${pills.join('')}`;
   }
@@ -785,6 +831,7 @@
     const oldMain = wrap.querySelector('main');
     const keep = oldMain ? oldMain.scrollTop : null;
     state.coh = new Map(cohorts().map(c => [c.jobId, c]));
+    if (!state.prefs.seenCohorts) rememberCohorts();
     const w = renderWeek();
     const to = addDays(w.from, 4);
     const nMine = (state.shifts || []).filter(s => isMine(s) && isFuture(s)).length;
@@ -832,23 +879,9 @@
     }
     return out;
   }
-  function newCohorts() {
-    const known = state.prefs.knownJobs;
-    if (!known) return [];
-    return [...(state.coh || new Map()).values()].filter(c => !known.includes(c.jobId) && relevantType(c.s0));
-  }
-  function markCohortsSeen() {
-    const ids = [...(state.coh || new Map()).keys()];
-    state.prefs.knownJobs = [...new Set([...(state.prefs.knownJobs || []), ...ids])].slice(-400);
-    savePrefs();
-  }
-
-  function cohortTitle(s) {
-    const base = cap(String(s.cat || 'Parcours').replace(/^parcours\s+(d['’]\s*)?/i, '').trim());
-    const n = /#\s?(\d+)/.exec(s.title), y = /\b(20\d\d)\b/.exec(s.title);
-    // même numéro d'une année sur l'autre (ex. #56 2026 et #56 2027) : l'année lève l'ambiguïté
-    return base + (n ? ` · #${n[1]}${y && +y[1] !== new Date().getFullYear() ? ` (${y[1]})` : ''}` : '');
-  }
+  const cohortNumber = s => (/#\s?(\d+)/.exec(s.title) || [])[1] || '';
+  const cohortName = s => { const t = parcoursType(s); return t ? t.name : cap(String(s.cat || 'Parcours').replace(/^parcours\s+(d['’]\s*)?/i, '').trim()); };
+  const cohortTitle = s => cohortName(s) + (cohortNumber(s) ? ` · #${cohortNumber(s)}` : '');
   function cohortPlace(s) {
     if (s.loc.group === 'victoires' || s.loc.group === 'villette') return s.loc.label;
     const venue = String(s.title).split(/\s[-–]\s/).map(x => x.trim()).filter(x => !/parcours|^\W*20\d\d|atelier/i.test(x)).pop();
@@ -879,13 +912,29 @@
       else status = { cls: 'soon', text: `Commence ${fDayShort.format(fut[0].start)}` };
       out.push({
         jobId, list, fut, s0, nTot, minN, weekly, start, end, status,
-        title: cohortTitle(s0), place: cohortPlace(s0),
+        title: cohortTitle(s0), ref: cohortNumber(s0) ? `#${cohortNumber(s0)}` : '', place: cohortPlace(s0), type: parcoursType(s0),
         rhythm: `${days.join(', ')} · ${fTime.format(t0.start)}–${fTime.format(t0.end)}`,
         open: fut.filter(canTake).length, mineCount: fut.filter(isMine).length,
       });
     });
+    // la numérotation repart chaque année : deux « #56 » coexistent en décembre, l'année les distingue
+    const byTitle = new Map();
+    out.forEach(c => byTitle.set(c.title, (byTitle.get(c.title) || 0) + 1));
+    out.filter(c => c.ref && byTitle.get(c.title) > 1).forEach(c => { const y = ` (${c.fut[0].start.getFullYear()})`; c.title += y; c.ref += y; });
     const rank = c => (c.s0.loc.group === 'victoires' ? 0 : c.s0.loc.group === 'villette' ? 1 : 2);
     return out.sort((a, b) => rank(a) - rank(b) || (a.status.cls === 'now' ? 0 : 1) - (b.status.cls === 'now' ? 0 : 1) || a.fut[0].start - b.fut[0].start);
+  }
+  // Sessions de parcours apparues depuis ta dernière visite de la page Parcours (types suivis seulement).
+  // Au tout premier lancement, tout ce qui existe est considéré comme déjà vu.
+  function newCohortIds() {
+    const seen = state.prefs.seenCohorts;
+    if (!seen) return [];
+    return [...state.coh.values()].filter(c => !seen.includes(c.jobId) && followsType(c.s0)).map(c => c.jobId);
+  }
+  function rememberCohorts() {
+    const ids = [...state.coh.keys()];
+    state.prefs.seenCohorts = [...new Set([...(state.prefs.seenCohorts || []), ...ids])].slice(-300);
+    savePrefs();
   }
   const periodText = c => c.start
     ? `Du ${fDayShort.format(c.start)} au ${fDayShort.format(c.end)}`
@@ -986,8 +1035,8 @@
           <span class="k">🗓</span><span>${esc(periodText(c))}<br>${esc(c.rhythm)}</span>
           <span class="k">👥</span><span>Même groupe de personnes à chaque séance.${c.weekly ? ' Le numéro indique la semaine : le parcours a lieu plusieurs jours par semaine.' : ''}</span>
         </div>
+        ${c.type ? `<h3>Au programme</h3>${programme(c.type)}` : ''}
         ${desc ? `<h3>Infos de l’équipe</h3><div class="desc">${esc(desc)}</div>` : ''}
-        ${ptypeOf(c.s0) ? `<h3>Au programme</h3><ul style="margin:0;padding-left:18px;font-size:14.5px">${ptypeOf(c.s0).mods.map(m => `<li>${esc(m)}</li>`).join('')}</ul><a href="${RESS + ptypeOf(c.s0).url}" target="_blank" rel="noopener" style="font-size:13.5px">Fiches détaillées dans la Ressourcerie ↗</a>` : ''}
         <h3>Séances</h3>
         ${c.open > 1 ? `<button class="dchip" data-a="selall" data-v="${esc(c.jobId)}" style="margin-bottom:4px">Cocher toutes les séances libres (${c.open})</button>` : ''}
         <div>${rows}</div>
@@ -995,30 +1044,41 @@
       <div class="actions"><button class="primary" data-a="registerSel" ${nSel ? '' : 'disabled'}>${nSel ? `M’inscrire à ${plural(nSel, 'séance')}` : 'Coche les séances qui te conviennent'}</button></div>`;
   }
 
-  function minePage() {
-    return `<div class="body"><button class="back" data-a="closedetail">‹ Calendrier</button><h2>Mes créneaux</h2>${renderMine()}</div>`;
+  const programme = t => `<ul class="mods">${t.mods.map(m => `<li>${esc(m)}</li>`).join('')}</ul><a class="ress" href="${RESSOURCERIE + t.page}" target="_blank" rel="noopener">Fiches détaillées dans la Ressourcerie ↗</a>`;
+
+  // Catalogue par type : ce que le parcours apprend, puis ses sessions programmées (un tap ouvre la session).
+  function parcoursPage() {
+    const all = [...state.coh.values()];
+    const fresh = state.freshCohorts || new Set();
+    const planned = PARCOURS_TYPES.map(t => ({ t, list: all.filter(c => c.type === t).sort((a, b) => a.fut[0].start - b.fut[0].start) }));
+    const row = c => `<button class="crow" data-a="job" data-v="${esc(c.jobId)}">
+        <span>${c.ref ? `<b>${esc(c.ref)}</b> · ` : ''}${esc(c.place)}${fresh.has(c.jobId) ? ' <span class="new">nouveau</span>' : ''}<br><span class="n">${esc(periodText(c))} · ${esc(c.rhythm)}</span></span>
+        <span class="pl ${c.mineCount ? 'mine' : c.open ? '' : 'full'}">${c.mineCount ? '✓ inscrit·e' : c.open ? esc(plural(c.open, 'séance libre', 'séances libres')) : 'complet'}</span>
+      </button>`;
+    let html = '';
+    for (const { t, list } of planned.filter(x => x.list.length)) {
+      html += `<section class="ptype">
+          <h3>${esc(t.name)}</h3>
+          <div class="pitch">${esc(t.pitch)}</div>
+          ${list.map(row).join('')}
+          <details class="prog"><summary>Au programme</summary>${programme(t)}</details>
+        </section>`;
+    }
+    const later = planned.filter(x => !x.list.length);
+    if (later.length) {
+      html += `<section class="ptype later"><h3>Pas encore programmés</h3>
+          ${later.map(({ t }) => `<details class="prog"><summary><b>${esc(t.name)}</b> · ${esc(t.pitch)}</summary>${programme(t)}</details>`).join('')}
+        </section>`;
+    }
+    const other = all.filter(c => !c.type);
+    if (other.length) html += `<section class="ptype"><h3>Autres parcours</h3>${other.map(row).join('')}</section>`;
+    return `<div class="body"><button class="back" data-a="closedetail">‹ Calendrier</button><h2>Parcours</h2>
+      <p class="muted intro">Les parcours de la Ressourcerie et leurs sessions au planning. Choisis ceux que tu suis dans <button class="linkbtn" data-a="settings">les réglages</button>.</p>
+      ${html}</div>`;
   }
 
-  function parcoursPage() {
-    const all = [...(state.coh || new Map()).values()];
-    const fresh = new Set(newCohorts().map(c => c.jobId));
-    const followed = followedTypes();
-    let html = '<div class="note">Coche les parcours sur lesquels tu veux intervenir : le calendrier ne montrera qu’eux. Le planning 2027 des parcours arrive bientôt ; les nouvelles sessions seront marquées 🆕.</div>';
-    for (const c of CATALOG) {
-      const cs = all.filter(x => ptypeOf(x.s0) === c).sort((a, b) => a.fut[0].start - b.fut[0].start);
-      const rows = cs.map(x => `<button class="sess" style="all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;width:100%;padding:9px 2px;border-bottom:1px solid #f1f5f9" data-a="job" data-v="${esc(x.jobId)}">
-          <span>${fresh.has(x.jobId) ? '🆕 ' : ''}<b>${esc(x.title.replace(/^.*·\s*/, '') || x.title)}</b> · ${esc(x.place)}<br><span class="n">${esc(periodText(x))} · ${esc(x.rhythm)}</span></span>
-          <span class="pl ${x.open ? '' : 'full'}">${x.mineCount ? '✓ ' : ''}${x.open ? plural(x.open, 'place') : 'complet'}</span></button>`).join('');
-      html += `<div class="card">
-        <label class="opt" style="border:none;padding:0 0 4px;font-weight:700;font-size:17px"><input type="checkbox" data-a="ptype" data-v="${c.k}" ${followed.includes(c.k) ? 'checked' : ''}>${esc(c.l)}</label>
-        <div class="line muted">${esc(c.sub)}</div>
-        ${rows ? `<div style="margin-top:6px">${rows}</div>` : '<div class="line" style="margin-top:6px">Pas encore programmé.</div>'}
-        <details style="margin-top:8px"><summary style="cursor:pointer;font-size:14px;color:#1d4ed8">Au programme</summary><ul style="margin:6px 0 0;padding-left:18px;font-size:14px">${c.mods.map(m => `<li>${esc(m)}</li>`).join('')}</ul><a href="${RESS + c.url}" target="_blank" rel="noopener" style="font-size:13.5px">Fiches détaillées dans la Ressourcerie ↗</a></details>
-      </div>`;
-    }
-    const other = all.filter(x => !ptypeOf(x.s0));
-    if (other.length) html += `<h3>Autres parcours</h3>${other.map(x => `<button class="dchip" data-a="job" data-v="${esc(x.jobId)}">${esc(x.title)} · ${esc(x.place)}</button>`).join(' ')}`;
-    return `<div class="body"><button class="back" data-a="closedetail">‹ Calendrier</button><h2>Parcours</h2>${html}</div>`;
+  function minePage() {
+    return `<div class="body"><button class="back" data-a="closedetail">‹ Calendrier</button><h2>Mes créneaux</h2>${renderMine()}</div>`;
   }
 
   function formationsPage() {
@@ -1046,13 +1106,15 @@
     return `<div class="body"><button class="back" data-a="closedetail">‹ Calendrier</button><h2>Formations</h2>${html}</div>`;
   }
 
+  const typeOptions = () => PARCOURS_TYPES.map(t => `<label class="opt sub"><input type="checkbox" data-a="ptype" data-v="${t.k}" ${!state.prefs.ptypes || state.prefs.ptypes.includes(t.k) ? 'checked' : ''}>${esc(t.name)}</label>`).join('');
+
   function settingsSheet() {
     const p = state.prefs;
     return `<div class="grab"></div><div class="body">
         <h2>Ce que je veux voir</h2>
         <p class="muted" style="margin:2px 0 8px">Réglé une fois, gardé sur cet appareil. Tes inscriptions restent toujours visibles.</p>
         <h3>Activités</h3>
-        ${ACTS.filter(a => a.k !== 'formation').map(a => `<label class="opt"><input type="checkbox" data-a="act" data-v="${a.k}" ${p.acts.includes(a.k) ? 'checked' : ''}><i style="background:${a.c}"></i>${esc(a.l)}</label>`).join('')}
+        ${ACTS.filter(a => a.k !== 'formation').map(a => `<label class="opt"><input type="checkbox" data-a="act" data-v="${a.k}" ${p.acts.includes(a.k) ? 'checked' : ''}><i style="background:${a.c}"></i>${esc(a.l)}</label>${a.k === 'cours' && p.acts.includes('cours') ? typeOptions() : ''}`).join('')}
         <h3>Lieux</h3>
         ${SITE_OPTS.map(o => `<label class="opt"><input type="checkbox" data-a="site" data-v="${o.k}" ${p.sites.includes(o.k) ? 'checked' : ''}>${esc(o.l)}</label>`).join('')}
         <h3>Affichage</h3>
@@ -1178,9 +1240,9 @@
       case 'goweek': state.cursor = startOfDay(new Date(+v)); render(); return;
       case 'gonext': { const s = state.shifts.find(x => x.id === v); if (s) { state.cursor = mondayOf(s.start); render(); openDetail({ kind: 'shift', id: v }); } return; }
       case 'minepage': state.confirm = null; state.stack = []; state.detail = { kind: 'mine' }; renderModal(); return;
-      case 'ppage': state.stack = []; state.detail = { kind: 'parcours' }; renderModal(); markCohortsSeen(); return;
       case 'formpage': state.stack = []; state.detail = { kind: 'formations' }; renderModal(); return;
-      case 'settings': state.stack = []; state.detail = { kind: 'settings' }; renderModal(); return;
+      case 'ppage': state.freshCohorts = new Set(newCohortIds()); rememberCohorts(); state.stack = []; state.detail = { kind: 'parcours' }; render(); renderModal(); return;
+      case 'settings': if (state.detail && state.detail.kind !== 'settings') openDetail({ kind: 'settings' }); else { state.stack = []; state.detail = { kind: 'settings' }; renderModal(); } return;
       case 'bannerClose': p.dismissedMsg = v; savePrefs(); renderModal(); return;
       case 'detail': openDetail({ kind: 'shift', id: v }); return;
       case 'job': openDetail({ kind: 'job', id: v }); return;
@@ -1203,11 +1265,13 @@
       case 'act': p.acts = toggle(p.acts, v, el.checked); break;
       case 'site': p.sites = toggle(p.sites, v, el.checked); break;
       case 'showfull': p.showFull = el.checked; break;
-      case 'ptype': p.ptypes = toggle(followedTypes(), v, el.checked); savePrefs(); render(); renderModal(); return;
+      // tous cochés : retour à null, pour suivre aussi les types qui apparaîtront plus tard
+      case 'ptype': { const on = toggle(p.ptypes || PARCOURS_TYPES.map(t => t.k), v, el.checked); p.ptypes = on.length === PARCOURS_TYPES.length ? null : on; break; }
       default: return;
     }
     savePrefs();
     render();
+    renderModal();
   }
 
   function setBusy(b) { if (state.root) state.root.querySelectorAll('.wrap,.modal').forEach(x => x.classList.toggle('busy', b && !x.querySelector('.confirm'))); }
@@ -1301,7 +1365,6 @@
   }
 
   function onData() {
-    if (state.shifts && !state.prefs.knownJobs) { state.coh = new Map(cohorts().map(c => [c.jobId, c])); state.prefs.knownJobs = [...state.coh.keys()]; savePrefs(); }
     // ouvrir sur une semaine utile : si la semaine en cours n'a plus rien pour toi, aller à la suivante qui a quelque chose
     if (!state.weekChosen && state.shifts) {
       state.weekChosen = true;
