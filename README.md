@@ -1,9 +1,10 @@
 # Emmaüs Connect – Ma vue calendrier
 
-Vue bénévole d'Emmaüs Connect, en web app (iPhone) ou en userscript (Mac), organisée en 4 onglets :
-**Perm co**, **Parcours & ateliers**, **Formations** et **Mes créneaux**. On y trouve un créneau, on comprend
-un parcours (contenu, période, séances), on s'inscrit ou se désinscrit après confirmation, et on ajoute
-ses créneaux à son agenda. Un calendrier mois reste disponible en vue secondaire.
+Vue bénévole d'Emmaüs Connect, en web app (iPhone) ou en userscript (Mac) : **ta semaine en grille horaire**,
+comme un agenda, avec seulement tes activités et tes lieux (réglés une fois). Pour chaque activité, l'en-tête dit
+combien il reste de places cette semaine, ou quand est la prochaine. Un tap sur un créneau : détails et inscription.
+Une page « Mes créneaux » rassemble tes inscriptions, avec l'ajout à ton agenda. L'app s'ouvre instantanément sur
+la dernière version connue, puis se met à jour.
 
 ## Installation sur iPhone / iPad (Safari)
 
