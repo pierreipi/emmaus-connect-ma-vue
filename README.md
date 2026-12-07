@@ -1,9 +1,9 @@
 # Emmaüs Connect – Ma vue calendrier
 
-Userscript qui remplace l'affichage du calendrier bénévole d'Emmaüs Connect
-(`site.emmaus-connect.org/benevolat/s/…`) par une vue plus lisible : places restantes,
-format d'activité, lieu, parcours complets, mes inscriptions. L'inscription se fait
-toujours sur le site.
+Vue bénévole d'Emmaüs Connect, en web app (iPhone) ou en userscript (Mac), organisée en 4 onglets :
+**Perm co**, **Parcours & ateliers**, **Formations** et **Mes créneaux**. On y trouve un créneau, on comprend
+un parcours (contenu, période, séances), on s'inscrit ou se désinscrit après confirmation, et on ajoute
+ses créneaux à son agenda. Un calendrier mois reste disponible en vue secondaire.
 
 ## Installation sur iPhone / iPad (Safari)
 
@@ -51,7 +51,10 @@ https://ma-vue-benevolat.vue-2e3208.workers.dev
 - Le script ne contient aucun identifiant : ton `contactKey` reste dans l'adresse
   de la page.
 - Au chargement, il demande lui-même les créneaux et tes inscriptions au site, en lecture seule.
-  Le bouton ↻ et la mise à jour après une inscription refont ces mêmes lectures.
+- Inscription et désinscription : seulement après ta confirmation dans l'app, avec les mêmes appels que
+  les boutons du site (`registerForShift`, `cancelRegistrationForShift`), jamais en tant
+  qu'animateur·ice. Les règles du site sont reprises : charte approuvée, pas de créneaux qui se chevauchent.
+- « Ajouter à mon agenda » utilise le service de liens d'agenda du site d'Emmaüs Connect.
 - Le userscript n'envoie rien ailleurs que vers le site d'Emmaüs Connect.
 - Les autres inscrit·es d'un créneau sont affichés en « Prénom I. ». Dans la web app, le relais abrège
   les noms avant de les envoyer au téléphone.

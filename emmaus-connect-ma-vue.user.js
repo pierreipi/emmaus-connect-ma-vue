@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Emmaüs Connect – Ma vue calendrier
 // @namespace    perso.emmaus-connect
-// @version      3.6.0
-// @description  Vue lisible des créneaux de bénévolat : places, format d'activité, lieu, parcours complets, mes inscriptions.
+// @version      4.0.0
+// @description  Perm co, parcours, formations et mes créneaux d'Emmaüs Connect : trouver, comprendre, s'inscrire, ajouter à son agenda.
 // @match        https://site.emmaus-connect.org/benevolat/s/*
 // @icon         https://raw.githubusercontent.com/pierreipi/emmaus-connect-ma-vue/main/webapp/public/icon.svg
 // @run-at       document-start
@@ -21,10 +21,10 @@
  * - Ce script appelle ces deux méthodes en lecture, avec le contexte Aura public de la page et le contactKey
  *   de son adresse, puis affiche sa propre vue. S'il est injecté dans la page, il écoute aussi les réponses du site.
  * - ↻ et l'actualisation après une inscription rejouent ces mêmes lectures.
- * - L'inscription se fait toujours sur le site : « S'inscrire sur le site » ouvre le bon jour
- *   dans le calendrier d'origine et surligne le créneau.
+ * - Inscription et désinscription : après confirmation, mêmes appels que les boutons du site
+ *   (registerForShift, cancelRegistrationForShift), jamais en tant qu'animateur·ice.
  * - Les autres inscrit·es apparaissent en « Prénom I. » dans la fiche, comme sur le site mais abrégé. Rien n'est envoyé ailleurs que vers le site lui-même.
- * - Les « prérequis » affichés sont des conseils tirés des descriptions du site, pas des règles officielles.
+ * - Les prérequis affichés viennent des intitulés du site (« pré-requis : formation en binôme »).
  */
 (function () {
   'use strict';
@@ -47,8 +47,13 @@
     updatedAt: null,
     template: null,
     prefs: loadPrefs(),
-    formats: [],            // filtre de formats : non mémorisé d'une visite à l'autre
-    filtersOpen: false,
+    formats: [],            // filtre de formats du calendrier : non mémorisé d'une visite à l'autre
+    tab: null,
+    screen: 'tabs',
+    pcDays: 14,
+    sel: new Set(),
+    confirm: null,
+    charteOk: null,
     cursor: startOfDay(new Date()),
     detail: null,
     root: null,
@@ -57,7 +62,7 @@
   };
 
   // ---------------------------------------------------------------- préférences
-  function defaults() { return { loc: '', onlyOpen: true, dismissedMsg: '' }; }
+  function defaults() { return { loc: '', onlyOpen: true, dismissedMsg: '', tab: 'permco', pcLoc: 'victoires', pcTod: '' }; }
   function loadPrefs() {
     try { return Object.assign(defaults(), JSON.parse(localStorage.getItem(PREFS_KEY) || '{}')); }
     catch (e) { return defaults(); }
@@ -257,9 +262,8 @@
     switch (s.format.key) {
       case 'accueil': return { text: 'Une formation en binôme « Accueil et comptoir » est proposée avant ta première fois (ouverture et fermeture de la caisse, recharges, cartes SIM).', formationCat: /accueil et le comptoir/ };
       case 'rdv': return { text: 'Une formation en binôme « RDV d’inscription » est proposée avant ta première fois (diagnostic numérique et social, vente de matériel).', formationCat: /rdv d.inscription/ };
-      case 'cours': return { text: 'Tu appuies un·e animateur·ice auprès d’un groupe d’environ 8 personnes. Emmaüs Connect propose une formation d’une demi-journée à l’animation des parcours : renseigne-toi auprès de l’équipe.', formationCat: null };
+      case 'recond': return /pr[ée].?requis/i.test(s.title) ? { text: 'Le site demande une formation en binôme avant ton premier atelier de reconditionnement.', formationCat: /recondition/ } : null;
       case 'atelier': return { text: 'Tu co-animes avec l’équipe. Pour certains ateliers, il faut contacter le ou la référent·e avant pour récupérer les supports (voir la description).', formationCat: null, soft: true };
-      case 'permco': return { text: 'Les premières fois, tu es avec des bénévoles habitué·es et des salarié·es : pas de formation obligatoire annoncée.', formationCat: null, soft: true };
       default: return null;
     }
   }
@@ -282,6 +286,7 @@
   const CANON = { permco: 'Permanence connectée', accueil: 'Accueil & comptoir', rdv: 'RDV d’inscription', recond: 'Reconditionnement', immersion: 'Immersion' };
   function displayTitle(s) {
     if (CANON[s.format.key]) return CANON[s.format.key];
+    if (s.format.key === 'cours') return cohortTitle(s);
     const c = shortTitle(s.title).replace(/\s*\([^)]*pr[ée]requis[^)]*\)/gi, '').trim() || s.title;
     return cap(c === c.toUpperCase() ? c.toLowerCase() : c);
   }
@@ -313,6 +318,7 @@
   }
 
   function ingestAll(rv) {
+    state.charteOk = rv.contactInfo && rv.contactInfo.isValidSignatureCharte === false ? false : true;
     state.message = htmlToText((rv.contactInfo && rv.contactInfo.calendarMessage) || '');
     state.shifts = (rv.shiftList || []).map(s => {
       const j = s.GW_Volunteers__Volunteer_Job__r || {};
@@ -339,7 +345,12 @@
         loc: normLoc(j),
         volWanted, volLeft, afWanted, afLeft,
         names: namesOf(s, false), animNames: namesOf(s, true),
-        open: volLeft > 0 || afLeft > 0,
+        open: volLeft > 0, // les places « A/F » sont réservées aux animateur·ices et formateur·ices
+        startRaw: s.GW_Volunteers__Start_Date_Time__c,
+        descRaw: s.GW_Volunteers__Description__c || '',
+        shiftDesc: htmlToText(s.GW_Volunteers__Description__c || ''),
+        jobDesc: htmlToText(j.GW_Volunteers__Description__c || ''),
+        icsLoc: [j.LocationName__c, j.GW_Volunteers__Location_Street__c, j.GW_Volunteers__Location_Zip_Postal_Code__c, j.GW_Volunteers__Location_City__c].filter(Boolean).join(' '),
         seance: s.Numero_de_la_seance__c || '',
         theme,
         participants: s.Nombre_de_participants__c ? `${s.Nb_participants_inscrits__c || 0}/${s.Nombre_de_participants__c}` : '',
@@ -428,168 +439,139 @@
   // ---------------------------------------------------------------- UI
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const hash = s => { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) | 0; return String(h); };
+  const plural = (n, one, many) => `${n} ${n > 1 ? (many || one + 's') : one}`;
+  const fWeekdayShort = fmt({ weekday: 'short' });
+
+  const ICONS = {
+    permco: '<path d="M4 19h16M7 15V9a5 5 0 0 1 10 0v6M9 19v-4h6v4"/>',
+    parcours: '<path d="M4 6h16M4 12h10M4 18h7"/><circle cx="18" cy="16" r="3"/>',
+    formations: '<path d="M3 9l9-5 9 5-9 5-9-5zM7 11.5V16c2.5 2 7.5 2 10 0v-4.5"/>',
+    mine: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4M9 15l2 2 4-4"/>',
+  };
+  const TABS = [
+    { k: 'permco', label: 'Perm co', title: 'Permanences connectées' },
+    { k: 'parcours', label: 'Parcours', title: 'Parcours & ateliers' },
+    { k: 'formations', label: 'Formations', title: 'Formations' },
+    { k: 'mine', label: 'Mes créneaux', title: 'Mes créneaux' },
+  ];
+  const LOC_CHIPS = [{ v: 'victoires', l: 'Victoires' }, { v: 'villette', l: 'La Villette' }, { v: 'ailleurs', l: 'Ailleurs' }, { v: '', l: 'Tous' }];
+  const inLoc = (s, v) => !v || (v === 'ailleurs' ? !['victoires', 'villette'].includes(s.loc.group) : s.loc.group === v);
+  const isFuture = s => s.end > new Date();
+  const isMine = s => state.mine.has(s.id);
+  const canTake = s => s.open && s.start > new Date() && !isMine(s);
 
   const CSS = `
   :host{all:initial}
   *{box-sizing:border-box}
   [hidden]{display:none !important}
-  .wrap,.modal,.toast{font:14px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#1f2937}
-  .wrap{position:fixed;inset:0;z-index:2147483000;background:#f6f7f9;display:flex;flex-direction:column}
-  header{background:#fff;border-bottom:1px solid #e5e7eb;padding:10px 16px;display:flex;flex-direction:column;gap:8px}
-  .row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-  .period{font-weight:700;font-size:16px;min-width:140px;text-align:center}
-  button,select{font:inherit;border:1px solid #d1d5db;background:#fff;border-radius:8px;padding:5px 10px;cursor:pointer;color:inherit}
-  button:hover{background:#f3f4f6}
-  select{padding-right:6px}
-  .spacer{flex:1}
-  .seg{display:inline-flex}.seg button{border-radius:0}.seg button:first-child{border-radius:8px 0 0 8px}.seg button:last-child{border-radius:0 8px 8px 0;margin-left:-1px}
-  .seg button.on{background:#111827;color:#fff;border-color:#111827}
-  .upd{font-size:12px;color:#6b7280}
-  .banner{display:flex;gap:10px;align-items:flex-start;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:6px 10px;font-size:12.5px;color:#78350f}
-  .banner .txt{flex:1;max-height:3.2em;overflow:hidden}
-  .banner.open .txt{max-height:none}
-  .banner button{padding:0 6px;border:none;background:transparent;color:#78350f;font-size:12.5px}
-  .mine-bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:13px}
-  .mine-bar .lbl{font-weight:700;margin-right:2px}
-  .mchip{border:1px solid #111827;border-left:4px solid var(--c);border-radius:6px;padding:2px 8px;font-size:12.5px;background:#fff}
+  .wrap,.modal,.toast{font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#111827}
+  .wrap{position:fixed;inset:0;z-index:2147483000;background:#f4f5f7;display:flex;flex-direction:column}
+  main{flex:1;overflow:auto;-webkit-overflow-scrolling:touch}
+  .inner{max-width:720px;margin:0 auto;padding:calc(12px + env(safe-area-inset-top)) 16px 28px}
+  button,select{font:inherit;color:inherit;border:1px solid #d1d5db;background:#fff;border-radius:10px;padding:8px 12px;cursor:pointer}
+  button:disabled{opacity:.4;cursor:default}
+  a{color:#1d4ed8}
   .muted{color:#6b7280}
-  .chipf{border-radius:999px;padding:3px 10px;font-size:12.5px;display:inline-flex;align-items:center;gap:6px;background:#fff}
+  .th{display:flex;align-items:center;gap:8px;margin:4px 0 12px}
+  .th h1{font-size:22px;line-height:1.15;margin:0;flex:1}
+  .ico{min-width:40px;height:40px;padding:0;display:inline-flex;align-items:center;justify-content:center}
+  .chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px;margin-bottom:8px;scrollbar-width:none}
+  .chips::-webkit-scrollbar{display:none}
+  .chip{flex:none;border-radius:999px;padding:6px 13px;font-size:14px;white-space:nowrap}
+  .chip.on{background:#111827;color:#fff;border-color:#111827}
+  .note{background:#eef2ff;border:1px solid #c7d2fe;color:#1e1b4b;border-radius:12px;padding:10px 12px;font-size:14px;margin:6px 0 12px}
+  .note.warn{background:#fff7ed;border-color:#fed7aa;color:#7c2d12}
+  h2.sec{font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:#4b5563;margin:20px 2px 8px}
+  h3.day{font-size:15px;margin:18px 2px 6px;display:flex;justify-content:space-between;align-items:baseline}
+  h3.day small{font-weight:400;color:#6b7280;font-size:12.5px}
+  .row{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:86px minmax(0,1fr) auto;gap:10px;align-items:center;width:100%;background:#fff;border:1px solid #e5e7eb;border-radius:12px;padding:11px 12px;margin-bottom:6px}
+  .row .tm{font-weight:700;font-variant-numeric:tabular-nums}.row .tm small{display:block;font-weight:400;color:#6b7280;font-size:12.5px}
+  .row .ti{font-weight:600}.row .sub{display:block;font-size:13px;color:#4b5563;margin-top:2px}
+  .row.mine{border:2px solid #111827}
+  .pl{font-weight:700;color:#047857;white-space:nowrap;text-align:right;font-size:14px}
+  .pl.full{color:#9ca3af}.pl.mine{color:#111827}
+  .site{display:inline-block;border:1px solid #374151;border-radius:5px;padding:0 6px;font-size:12px;line-height:17px;font-weight:600;color:#374151;background:#fff;vertical-align:1px}
+  .site.victoires{background:#374151;color:#fff}
+  .site.other,.site.online{border-style:dashed;font-weight:500}
+  .card{all:unset;box-sizing:border-box;display:block;cursor:pointer;width:100%;background:#fff;border:1px solid #e5e7eb;border-radius:14px;padding:14px;margin-bottom:10px}
+  .card h4{margin:0 0 4px;font-size:17px;line-height:1.25}
+  .card .line{font-size:14px;color:#374151;margin-top:3px}
+  .status{display:inline-block;font-size:12.5px;font-weight:700;border-radius:999px;padding:2px 9px;margin-bottom:6px}
+  .status.now{background:#dbeafe;color:#1e3a8a}.status.soon{background:#dcfce7;color:#14532d}.status.done{background:#f3f4f6;color:#4b5563}
+  .dates{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+  .dchip{font-size:13.5px;padding:6px 10px;border-radius:9px}
+  .dchip .pl{margin-left:6px;font-size:13px}
+  .more{display:block;width:100%;margin:10px 0}
+  .empty{padding:28px 12px;text-align:center;color:#6b7280}
+  .empty button{margin-top:12px}
+  .foot{display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center;margin-top:24px;font-size:13px}
+  nav.tabs{flex:none;display:flex;justify-content:center;background:#fff;border-top:1px solid #e5e7eb;padding:4px 4px calc(4px + env(safe-area-inset-bottom))}
+  nav.tabs button{all:unset;cursor:pointer;flex:1;max-width:180px;display:flex;flex-direction:column;align-items:center;gap:2px;padding:6px 2px;font-size:11.5px;color:#6b7280;border-radius:10px}
+  nav.tabs button.on{color:#111827;font-weight:700}
+  nav.tabs svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+  nav.tabs .bd{position:relative}
+  nav.tabs .bd b{position:absolute;top:-4px;right:-10px;min-width:17px;height:17px;border-radius:9px;background:#111827;color:#fff;font-size:10.5px;line-height:17px;text-align:center;padding:0 4px}
+  .modal{position:fixed;inset:0;z-index:2147483001;background:rgba(17,24,39,.45);display:flex;justify-content:center;align-items:flex-end}
+  .sheet{background:#fff;width:100%;max-width:720px;height:100%;overflow:auto;display:flex;flex-direction:column}
+  .sheet .body{padding:calc(10px + env(safe-area-inset-top)) 16px 16px;flex:1}
+  .back{border:none;background:none;padding:6px 0;color:#1d4ed8;font-size:16px}
+  .sheet h2{font-size:21px;line-height:1.25;margin:6px 0 2px}
+  .orig{font-size:12.5px;color:#6b7280}
+  .kv{display:grid;grid-template-columns:24px 1fr;gap:10px 8px;margin:16px 0;font-size:15px}
+  .kv .k{font-size:17px;line-height:1.3;text-align:center}
+  .kv small{color:#6b7280}
+  .desc{white-space:pre-wrap;font-size:14.5px;background:#f9fafb;border-radius:12px;padding:12px;margin:8px 0}
+  .sheet h3{font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:#4b5563;margin:18px 0 8px}
+  .sess{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:8px;align-items:center;padding:10px 4px;border-bottom:1px solid #f1f2f4}
+  .sess input{width:20px;height:20px;margin:0;accent-color:#111827}
+  .sess.past{opacity:.45}
+  .sess .n{font-size:12.5px;color:#6b7280}
+  .actions{position:sticky;bottom:0;background:#fff;border-top:1px solid #e5e7eb;padding:10px 16px calc(10px + env(safe-area-inset-bottom));display:flex;gap:8px;flex-wrap:wrap}
+  .actions button{flex:1;padding:12px 10px;font-weight:600;white-space:nowrap}
+  .primary{background:#111827;color:#fff;border-color:#111827}
+  .danger{color:#b91c1c;border-color:#fecaca}
+  .confirm{background:#fff;width:100%;max-width:520px;border-radius:18px 18px 0 0;padding:18px 16px calc(14px + env(safe-area-inset-bottom));max-height:80%;overflow:auto}
+  .confirm h2{margin:0 0 8px;font-size:19px}
+  .confirm ul{padding-left:18px;margin:8px 0 14px}
+  .confirm .actions{position:static;border:none;padding:0}
+  .toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#111827;color:#fff;padding:10px 14px;border-radius:10px;font-size:14px;z-index:2147483003;max-width:90vw}
+  .busy{opacity:.55;pointer-events:none}
+  /* Calendrier (vue secondaire) */
+  .calh{display:flex;align-items:center;gap:6px;margin-bottom:8px}
+  .period{font-weight:700;font-size:17px;white-space:nowrap}
+  .spacer{flex:1}
+  .chipf{flex:none;border-radius:999px;padding:6px 12px;font-size:13.5px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
   .chipf .dot{width:9px;height:9px;border-radius:50%}
-  .chipf .c{color:#6b7280;font-size:11.5px}
   .chipf.sel{border-color:var(--c);background:color-mix(in srgb,var(--c) 16%,#fff);box-shadow:inset 0 0 0 1px var(--c);font-weight:600}
-  .chipf.hid{opacity:.55;border-style:dashed}
-  .fam{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;padding-right:10px;margin-right:4px;border-right:1px solid #e5e7eb}
-  .fam:last-of-type{border-right:none}
-  .famlabel{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.03em;color:#6b7280}
-  .clear{font-size:12.5px;border-radius:999px;padding:3px 10px;background:#111827;color:#fff;border-color:#111827}
-  label.ck{display:inline-flex;gap:5px;align-items:center;font-size:13px;cursor:pointer}
-  main{flex:1;overflow:auto;padding:12px 16px}
-  .month{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
-  .dow{font-size:12px;font-weight:600;color:#6b7280;text-transform:uppercase;padding:0 4px}
-  .day{background:#fff;border:1px solid #e5e7eb;border-radius:10px;min-height:90px;display:flex;flex-direction:column}
-  .day.out{background:#f9fafb;opacity:.55}
-  .day.today{border-color:#111827;box-shadow:0 0 0 1px #111827}
-  .day.past{opacity:.5}
-  .dnum{font-size:12px;font-weight:700;padding:5px 7px 2px;display:flex;justify-content:space-between;color:#374151}
-  .dnum .n{font-weight:500;color:#6b7280}
+  .month{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}
+  .dow{font-size:12px;font-weight:600;color:#6b7280;text-transform:uppercase;text-align:center}
+  .daybox{background:#fff;border:1px solid #e5e7eb;border-radius:10px;min-height:90px;display:flex;flex-direction:column}
+  .daybox.past{opacity:.5}.daybox.today{border-color:#111827}
+  .dnum{font-size:12px;font-weight:700;padding:5px 7px 2px;display:flex;justify-content:space-between}
   .list{padding:0 5px 5px;display:flex;flex-direction:column;gap:3px}
   .sh{all:unset;cursor:pointer;display:block;border-left:4px solid var(--c);background:color-mix(in srgb,var(--c) 9%,#fff);border-radius:5px;padding:3px 6px;font-size:12px;line-height:1.3}
-  .sh:hover{background:color-mix(in srgb,var(--c) 18%,#fff)}
-  .sh:focus-visible{outline:2px solid #111827}
-  .sh .t{font-weight:700}
-  .sh .ti{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
-  .sh .meta{display:flex;justify-content:space-between;gap:4px;color:#4b5563;font-size:11.5px;margin-top:1px}
-  .sh .lo{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .sh .tag{font-weight:600;color:#374151}
-  .sh .pl{white-space:nowrap;font-weight:600;color:#047857}
-  .sh.full .pl{color:#9ca3af}
+  .sh .t{font-weight:700}.sh .meta{display:flex;justify-content:space-between;gap:4px;font-size:11.5px;margin-top:1px}
   .sh.mine{outline:2px solid #111827;background:#fff}
-  .sh.mine .pl{color:#111827}
-  .agenda{max-width:900px;margin:0 auto}
-  .agenda h3{font-size:13px;text-transform:uppercase;letter-spacing:.03em;color:#374151;margin:16px 0 6px}
-  .agenda h3.today{color:#111827}
-  .arow{all:unset;cursor:pointer;display:grid;grid-template-columns:92px 1fr auto;gap:10px;align-items:center;background:#fff;border:1px solid #e5e7eb;border-left:5px solid var(--c);border-radius:8px;padding:8px 10px;margin-bottom:5px;width:100%;box-sizing:border-box}
-  .arow:hover{background:color-mix(in srgb,var(--c) 7%,#fff)}
-  .arow.mine{outline:2px solid #111827}
-  .arow .tm{font-weight:700;font-size:13px}.arow .tm small{display:block;font-weight:400;color:#6b7280}
-  .arow .ttl{font-weight:600}
-  .arow .sub{font-size:12px;color:#4b5563}
-  .arow .pl{font-weight:700;color:#047857;white-space:nowrap;text-align:right;font-size:13px}
-  .arow.full .pl{color:#9ca3af}
-  .more{display:block;margin:12px auto}
-  .empty{padding:40px;text-align:center;color:#6b7280}
-  .modal{position:fixed;inset:0;z-index:2147483001;background:rgba(17,24,39,.45);display:flex;align-items:center;justify-content:center;padding:20px}
-  .card{background:#fff;border-radius:14px;max-width:600px;width:100%;max-height:90vh;overflow:auto;padding:20px 22px;box-shadow:0 20px 50px rgba(0,0,0,.25)}
-  .card h2{margin:6px 0 10px;font-size:18px}
-  .card h4{margin:16px 0 6px;font-size:13px;text-transform:uppercase;letter-spacing:.03em;color:#374151}
-  .pill{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12px;color:#fff;background:var(--c)}
-  .pill.g{background:#e5e7eb;color:#374151}
-  .kv{display:grid;grid-template-columns:130px 1fr;gap:6px 12px;font-size:13.5px;margin:12px 0}
-  .kv dt{color:#6b7280}.kv dd{margin:0}
-  .kv small{color:#6b7280}
-  .tip{background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:8px 10px;font-size:13px;color:#1e3a8a;margin-top:10px}
-  .tip.warn{background:#fff7ed;border-color:#fed7aa;color:#7c2d12}
-  .series{display:flex;flex-direction:column;gap:4px}
-  .srow{all:unset;cursor:pointer;display:grid;grid-template-columns:1fr auto;gap:8px;font-size:13px;padding:5px 8px;border-radius:6px;border:1px solid #e5e7eb}
-  .srow:hover{background:#f9fafb}
-  .srow.cur{border-color:#111827;background:#f3f4f6;font-weight:600}
-  .srow.past{opacity:.5}
-  .srow .pl{font-weight:600;color:#047857}.srow.full .pl{color:#9ca3af}
-  .wrow{border:1px solid #e5e7eb;border-radius:6px;padding:6px 8px}
-  .wrow.cur{border-color:#111827}
-  .wl{font-size:13px;font-weight:600;margin-bottom:4px}
-  .wd{display:flex;gap:5px;flex-wrap:wrap}
-  .dchip{font-size:12.5px;padding:2px 8px;border-radius:6px}
-  .dchip .pl{font-weight:600;color:#047857;margin-left:4px}
-  .dchip.full .pl{color:#9ca3af}
-  .dchip.cur{border-color:#111827;background:#f3f4f6;font-weight:600}
-  .dchip.past{opacity:.5}
-  .desc{white-space:pre-wrap;font-size:13px;color:#374151;background:#f9fafb;border-radius:8px;padding:10px;margin-top:8px}
-  .actions{display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap}
-  .primary{background:#111827;color:#fff;border-color:#111827}.primary:hover{background:#374151}
-  a{color:#2563eb}
-  .busy{opacity:.5;pointer-events:none}
-  .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#111827;color:#fff;padding:9px 14px;border-radius:8px;font-size:13px;z-index:2147483002}
-  button:disabled{opacity:.35;cursor:default}
-  .ico{min-width:36px;padding:5px 0;text-align:center}
-  .ftoggle{white-space:nowrap;flex:none;display:inline-flex;align-items:center;height:40px}
-  .badge{display:inline-block;min-width:20px;margin-left:7px;border-radius:999px;background:#111827;color:#fff;font-size:12px;line-height:20px;text-align:center}
-  .mtop{display:flex;align-items:center;gap:6px;margin-bottom:10px}
+  .sh .pl{font-size:11.5px}
   .day.compact{all:unset;box-sizing:border-box;cursor:pointer;background:#fff;border:1px solid #e5e7eb;border-radius:8px;min-height:54px;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:5px 0}
-  .day.compact.past{opacity:.4}
-  .day.compact.today{border-color:#111827}
+  .day.compact.past{opacity:.4}.day.compact.today{border-color:#111827}
   .day.compact.hasmine{box-shadow:inset 0 0 0 2px #111827}
   .day.compact.sel{background:#111827;border-color:#111827;color:#fff}
   .day.compact .dnum{padding:0;font-size:15px;color:inherit}
   .day.compact .cnt{font-size:11px;line-height:13px;min-height:13px;opacity:.8;display:flex;flex-wrap:wrap;justify-content:center;gap:0 4px;font-weight:600}
-  .legend .lk{width:100%}
-  .site{display:inline-block;border:1px solid #374151;border-radius:4px;padding:0 5px;font-size:11px;line-height:15px;font-weight:600;color:#374151;background:#fff}
-  .site.victoires{background:#374151;color:#fff}
-  .site.other,.site.online{border-style:dashed;font-weight:500}
-  .place{margin:0 0 14px}
-  .placeh{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin:12px 2px 6px;font-size:15px;color:#111827}
-  .placeh .muted{font-size:12px;font-weight:400}
   .dots{display:flex;gap:3px;min-height:6px}
   .dots i,.legend i{width:6px;height:6px;border-radius:50%;display:inline-block}
   .day.compact.sel .dots i{box-shadow:0 0 0 1px #fff}
   .legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:#4b5563;margin:10px 2px}
-  .legend i{width:9px;height:9px;margin-right:5px}
-  .foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-top:22px;font-size:13px}
-  .sheetbg{position:absolute;inset:0;background:rgba(17,24,39,.45);display:flex;align-items:flex-end}
-  .sheet{background:#fff;width:100%;max-height:85%;overflow:auto;border-radius:16px 16px 0 0;padding:16px 16px 0;display:flex;flex-direction:column;gap:12px}
-  .sheet h2{margin:0;font-size:18px}
-  .sheet>*{flex:none}
-  /* iPhone / écrans étroits */
-  @media (max-width:${MOBILE}px){
-    .wrap{padding-top:env(safe-area-inset-top)}
-    main{padding:10px 12px calc(80px + env(safe-area-inset-bottom))}
-    button,select{font-size:16px;padding:7px 11px}        /* 16px : évite le zoom automatique de Safari */
-    .period{min-width:0;font-size:17px;white-space:nowrap}
-    .mtop{gap:4px}
-    .mtop .ico{min-width:40px;height:40px;padding:0}
-    .month{gap:4px}
-    .dow{text-align:center;padding:0}
-    .chips{display:flex;flex-direction:column;align-items:flex-start;gap:12px}
-    .fam{border-right:none;padding-right:0}
-    .chipf{font-size:14px;padding:6px 12px}
-    .mine-bar{margin-bottom:10px;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:2px}
-    .mine-bar .lbl{display:none}
-    .mchip::before{content:'✓ ';font-weight:700}
-    .mchip{flex:none;white-space:nowrap;font-size:13px;padding:5px 9px}
-    .banner{font-size:13px}
-    .arow{grid-template-columns:56px minmax(0,1fr) auto;padding:10px}
-    .arow .ttl{font-size:15px}
-    .modal{padding:0;align-items:stretch}
-    .card{max-width:none;max-height:none;height:100%;border-radius:0;padding:calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom))}
-    .kv{grid-template-columns:1fr}.kv dt{margin-top:6px}
-    .actions{position:sticky;bottom:calc(-16px - env(safe-area-inset-bottom));background:#fff;padding:10px 0;margin-bottom:-6px}
-    .sheet .actions{bottom:0;margin:0;padding-bottom:calc(14px + env(safe-area-inset-bottom))}
-    .actions button{flex:1;white-space:nowrap;padding:10px 8px}
-    .actions .primary{flex:2}
-    .sheet .famlabel{width:100%}
-    .dchip{font-size:14px;padding:6px 10px}
-    .srow{padding:9px 10px}
-  }
+  .legend i{width:9px;height:9px;margin-right:5px}.legend .lk{width:100%}
+  .place{margin:0 0 14px}
+  .placeh{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin:12px 2px 6px;font-size:15px}
+  .placeh .muted{font-size:12px;font-weight:400}
+  .arow{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:56px minmax(0,1fr) auto;gap:10px;align-items:center;width:100%;background:#fff;border:1px solid #e5e7eb;border-left:5px solid var(--c);border-radius:10px;padding:10px;margin-bottom:5px}
+  .arow.mine{outline:2px solid #111827}
+  .arow .tm{font-weight:700;font-size:13px}.arow .tm small{display:block;font-weight:400;color:#6b7280}
+  .arow .ttl{font-weight:600}.arow .sub{font-size:12.5px;color:#4b5563}
+  @media (min-width:${MOBILE}px){ .sheet{border-radius:16px;height:calc(100% - 40px);margin-top:40px} }
   `;
 
   function ensureRoot() {
@@ -617,6 +599,7 @@
     if (!state.root) return;
     state.root.querySelector('.wrap').hidden = true;
     if (!keepDetail) state.detail = null;
+    state.confirm = null;
     state.root.querySelector('.modal-slot').innerHTML = '';
     document.documentElement.style.overflow = '';
     updateFab();
@@ -624,86 +607,247 @@
 
   function placesText(s, mine) {
     if (mine) return '✓ inscrit·e';
-    if (s.volLeft > 0) return `${s.volLeft} pl.`;
-    if (s.afLeft > 0) return `${s.afLeft} pl. anim.`;
+    if (s.start <= new Date()) return 'passé';
+    if (s.volLeft > 0) return plural(s.volLeft, 'place');
     return 'complet';
+  }
+  const plHtml = s => { const m = isMine(s); return `<span class="pl ${m ? 'mine' : s.open ? '' : 'full'}">${esc(placesText(s, m))}</span>`; };
+
+  // ---------------------------------------------------------------- parcours (cohortes)
+  const DATE_RE = /(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/g;
+  function parseDescDates(text) {
+    const out = []; let m;
+    DATE_RE.lastIndex = 0;
+    while ((m = DATE_RE.exec(text || ''))) {
+      const y = m[3] ? (+m[3] < 100 ? 2000 + +m[3] : +m[3]) : new Date().getFullYear();
+      const d = new Date(y, +m[2] - 1, +m[1], 12);
+      if (!isNaN(d) && +m[2] <= 12) out.push(d);
+    }
+    return out;
+  }
+  function cohortTitle(s) {
+    const base = cap(String(s.cat || 'Parcours').replace(/^parcours\s+(d['’]\s*)?/i, '').trim());
+    const n = /#\s?(\d+)/.exec(s.title);
+    return base + (n ? ` · #${n[1]}` : '');
+  }
+  function cohortPlace(s) {
+    if (s.loc.group === 'victoires' || s.loc.group === 'villette') return s.loc.label;
+    const venue = String(s.title).split(/\s[-–]\s/).map(x => x.trim()).filter(x => !/parcours|^\W*20\d\d|atelier/i.test(x)).pop();
+    return venue ? `${venue} (${s.loc.short})` : s.loc.label;
+  }
+  function cohorts() {
+    const out = [];
+    state.byJob.forEach((list, jobId) => {
+      const s0 = list[0];
+      if (s0.format.key !== 'cours') return;
+      const fut = list.filter(isFuture);
+      if (!fut.length || !list.some(x => x.volWanted > 0)) return; // terminé, ou réservé aux salarié·es
+      const txt = [s0.jobDesc, s0.shiftDesc].join(' ');
+      const nTot = +((/(\d+)\s*s[ée]ances/i.exec(txt) || [])[1]) || 0;
+      const nums = fut.map(x => +x.seance).filter(Boolean);
+      const minN = nums.length ? Math.min(...nums) : 0;
+      const weekly = s0.seanceKind === 'semaine';
+      const dd = parseDescDates(txt);
+      const started = minN > 1 || list[0].start < new Date();
+      const start = minN === 1 && !started ? fut[0].start : (dd[0] || null);
+      // la fin vient de la même source que le début : les séances si on les a depuis la première, sinon la description
+      const end = start ? fut[fut.length - 1].start : (dd.length > 1 ? dd[dd.length - 1] : fut[fut.length - 1].start);
+      const days = [...new Set(fut.map(x => (x.start.getDay() + 6) % 7))].sort().map(i => fWeekdayShort.format(addDays(mondayOf(new Date()), i)));
+      const t0 = fut[0];
+      let status;
+      if (weekly) status = { cls: 'now', text: `En cours · semaine ${minN || '?'}` };
+      else if (started && minN > 1) status = { cls: 'now', text: `En cours · séance ${minN}${nTot ? ` sur ${nTot}` : ''} à venir` };
+      else status = { cls: 'soon', text: `Commence ${fDayShort.format(fut[0].start)}` };
+      out.push({
+        jobId, list, fut, s0, nTot, minN, weekly, start, end, status,
+        title: cohortTitle(s0), place: cohortPlace(s0),
+        rhythm: `${days.join(', ')} · ${fTime.format(t0.start)}–${fTime.format(t0.end)}`,
+        open: fut.filter(canTake).length, mineCount: fut.filter(isMine).length,
+      });
+    });
+    const rank = c => (c.s0.loc.group === 'victoires' ? 0 : c.s0.loc.group === 'villette' ? 1 : 2);
+    return out.sort((a, b) => rank(a) - rank(b) || (a.status.cls === 'now' ? 0 : 1) - (b.status.cls === 'now' ? 0 : 1) || a.fut[0].start - b.fut[0].start);
+  }
+  const periodText = c => c.start
+    ? `Du ${fDayShort.format(c.start)} au ${fDayShort.format(c.end)}`
+    : `Déjà commencé · jusqu’au ${fDayShort.format(c.end)}`;
+
+  function cohortCard(c) {
+    return `<button class="card" data-a="job" data-v="${esc(c.jobId)}">
+      <span class="status ${c.status.cls}">${esc(c.status.text)}</span>
+      <h4>${esc(c.title)}</h4>
+      <div class="line">📍 ${esc(c.place)}</div>
+      <div class="line">🗓 ${esc(periodText(c))}</div>
+      <div class="line">🕑 ${esc(c.rhythm)}</div>
+      <div class="line"><b>${c.mineCount ? `✓ inscrit·e à ${plural(c.mineCount, 'séance')} · ` : ''}${c.open ? plural(c.open, c.weekly ? 'jour' : 'séance') + ' avec place' : 'Complet'}</b> <span class="muted">sur ${c.fut.length} à venir</span></div>
+    </button>`;
+  }
+
+  // ---------------------------------------------------------------- formations
+  function unlockOf(s) {
+    const t = fold(s.cat + ' ' + s.title);
+    if (/recondition/.test(t)) return { key: 'recond', label: 'Atelier de reconditionnement' };
+    if (/accueil/.test(t)) return { key: 'accueil', label: 'Accueil & comptoir solidaire' };
+    if (/rdv|inscription/.test(t)) return { key: 'rdv', label: 'RDV d’inscription et vente' };
+    if (/premiers pas/.test(t)) return { key: '', label: 'Bien démarrer comme bénévole' };
+    return { key: '', label: 'Pour les bénévoles' };
+  }
+  function formationGroups() {
+    const out = [];
+    state.byJob.forEach((list, jobId) => {
+      const s0 = list[0];
+      if (s0.format.key !== 'formation') return;
+      const fut = list.filter(isFuture);
+      if (!fut.length) return;
+      out.push({ jobId, s0, fut, unlock: unlockOf(s0) });
+    });
+    const rank = g => (g.s0.loc.group === 'victoires' ? 0 : g.s0.loc.group === 'villette' ? 1 : 2);
+    return out.sort((a, b) => (a.unlock.key ? 0 : 1) - (b.unlock.key ? 0 : 1) || a.unlock.label.localeCompare(b.unlock.label, 'fr') || rank(a) - rank(b));
+  }
+
+  // ---------------------------------------------------------------- écrans
+  function shiftRow(s, opts = {}) {
+    const mine = isMine(s);
+    const sub = [opts.title ? '' : '', opts.loc ? `<span class="site ${s.loc.group}">${esc(s.loc.short)}</span>` : '', opts.extra || ''].filter(Boolean).join(' ');
+    return `<button class="row ${mine ? 'mine' : ''}" data-a="detail" data-v="${esc(s.id)}">
+      <span class="tm">${fTime.format(s.start)}<small>→ ${fTime.format(s.end)}</small></span>
+      <span><span class="ti">${esc(opts.title || s.short)}</span>${sub ? `<span class="sub">${sub}</span>` : ''}</span>
+      ${plHtml(s)}</button>`;
+  }
+  function dayHeader(d, n) {
+    const k = dayKey(d), today = dayKey(new Date()), tomorrow = dayKey(addDays(new Date(), 1));
+    const lbl = k === today ? 'Aujourd’hui' : k === tomorrow ? 'Demain' : cap(fDay.format(d));
+    return `<h3 class="day">${esc(lbl)}${n != null ? `<small>${esc(plural(n, 'créneau', 'créneaux'))}</small>` : ''}</h3>`;
+  }
+  function chipsRow(items, cur, action) {
+    return `<div class="chips">${items.map(i => `<button class="chip ${i.v === cur ? 'on' : ''}" data-a="${action}" data-v="${i.v}" aria-pressed="${i.v === cur}">${esc(i.l)}</button>`).join('')}</div>`;
+  }
+
+  function renderPermco() {
+    const p = state.prefs;
+    const tod = p.pcTod || '';
+    const horizon = addDays(startOfDay(new Date()), state.pcDays);
+    const all = state.shifts.filter(s => s.format.key === 'permco' && isFuture(s) && inLoc(s, p.pcLoc) && (s.open || isMine(s)))
+      .filter(s => !tod || (tod === 'am' ? s.start.getHours() < 12 : s.start.getHours() >= 12));
+    const items = all.filter(s => s.start < horizon);
+    let html = chipsRow(LOC_CHIPS, p.pcLoc, 'pcloc') + chipsRow([{ v: '', l: 'Toute la journée' }, { v: 'am', l: 'Matin' }, { v: 'pm', l: 'Après-midi' }], tod, 'pctod');
+    if (!items.length) html += `<div class="empty">Aucune perm co avec place ${all.length ? `dans les ${state.pcDays} prochains jours` : 'avec ces choix'}.${all.length ? '<br><button data-a="more">Voir plus loin</button>' : ''}</div>`;
+    let last = '';
+    const byDay = items.reduce((m, s) => (m[s.dayKey] = (m[s.dayKey] || 0) + 1, m), {});
+    for (const s of items) {
+      if (s.dayKey !== last) { last = s.dayKey; html += dayHeader(s.start, byDay[s.dayKey]); }
+      // un seul lieu choisi : inutile de le répéter, on montre plutôt avec qui on serait
+      const single = p.pcLoc === 'victoires' || p.pcLoc === 'villette';
+      html += shiftRow(s, single ? { title: 'Perm co', extra: s.names.length ? esc('Avec ' + s.names.join(', ')) : '' } : { title: s.loc.label });
+    }
+    const later = all.length - items.length;
+    if (later > 0 && items.length) html += `<button class="more" data-a="more">Voir 2 semaines de plus (${plural(later, 'créneau', 'créneaux')} plus loin)</button>`;
+    return html;
+  }
+
+  function renderParcours() {
+    const cs = cohorts();
+    const near = cs.filter(c => c.s0.loc.group === 'victoires'), far = cs.filter(c => c.s0.loc.group !== 'victoires');
+    let html = '<div class="note">Un parcours, c’est le même groupe de personnes sur plusieurs séances. Touche un parcours pour voir son contenu et choisir tes séances.</div>';
+    html += `<h2 class="sec">À Victoires</h2>${near.length ? near.map(cohortCard).join('') : '<div class="empty">Aucun parcours à venir à Victoires.</div>'}`;
+    if (far.length) html += `<h2 class="sec">Ailleurs</h2>${far.map(cohortCard).join('')}`;
+    const ats = state.shifts.filter(s => s.format.key === 'atelier' && isFuture(s) && (s.open || isMine(s)));
+    if (ats.length) {
+      html += '<h2 class="sec">Ateliers ponctuels</h2>';
+      let last = '';
+      for (const s of ats) {
+        if (s.dayKey !== last) { last = s.dayKey; html += dayHeader(s.start); }
+        html += shiftRow(s, { loc: true });
+      }
+    }
+    return html;
+  }
+
+  function renderFormations() {
+    const gs = formationGroups();
+    let html = '<div class="note">D’après le calendrier, les <b>perm co</b> et les <b>parcours</b> ne demandent pas de formation. Les formations ci-dessous débloquent l’accueil, les RDV d’inscription et le reconditionnement.</div>';
+    if (!gs.length) return html + '<div class="empty">Aucune formation à venir.</div>';
+    for (const g of gs) {
+      const dates = g.fut.slice(0, 4).map(s => `<button class="dchip" data-a="detail" data-v="${esc(s.id)}">${esc(cap(fDayShort.format(s.start)))} ${fTime.format(s.start)}${plHtml(s)}</button>`).join('');
+      html += `<div class="card" style="cursor:default">
+        <span class="status ${g.unlock.key ? 'soon' : 'done'}">${g.unlock.key ? 'Débloque' : 'Pour toi'} : ${esc(g.unlock.label)}</span>
+        <h4>${esc(shortTitle(g.s0.title).replace(/^formation\s+(en\s+)?/i, m => cap(m)))}</h4>
+        <div class="line">📍 ${esc(g.s0.loc.label)}${g.s0.loc.addr ? ` <span class="muted">· ${esc(g.s0.loc.addr)}</span>` : ''}</div>
+        <div class="dates">${dates}</div>
+        ${g.fut.length > 4 ? `<div class="line muted" style="margin-top:6px">+ ${plural(g.fut.length - 4, 'autre date')}</div>` : ''}
+        ${g.unlock.key ? `<button class="more" data-a="calfmt" data-v="${g.unlock.key}">Voir les créneaux « ${esc(g.unlock.label)} »</button>` : ''}
+      </div>`;
+    }
+    return html;
+  }
+
+  function renderMine() {
+    const list = state.shifts.filter(s => isMine(s) && isFuture(s));
+    let html = '';
+    const msg = state.message;
+    if (msg && !messageIsOutdated(msg) && state.prefs.dismissedMsg !== hash(msg)) html += `<div class="note">📣 ${esc(msg)} <button data-a="bannerClose" data-v="${hash(msg)}" style="margin-left:6px;padding:2px 8px">OK</button></div>`;
+    if (!list.length) return html + '<div class="empty">Aucune inscription à venir.<br><button data-a="tab" data-v="permco">Trouver une perm co</button></div>';
+    let last = '';
+    for (const s of list) {
+      if (s.dayKey !== last) { last = s.dayKey; html += dayHeader(s.start); }
+      const arr = arrivalOf(s);
+      html += `<div class="card" style="cursor:default">
+        <h4>${esc(s.short)}</h4>
+        <div class="line">🕑 ${fTime.format(s.start)}–${fTime.format(s.end)} · arrive vers ${esc(arr.text)}</div>
+        <div class="line">📍 ${esc(s.loc.label)}${s.loc.addr ? ` · <a href="${mapsUrl(s)}" target="_blank" rel="noopener">${esc(s.loc.addr)}</a>` : ''}${s.loc.link ? ` · <a href="${esc(s.loc.link)}" target="_blank" rel="noopener">lien visio</a>` : ''}</div>
+        <div class="dates">${agendaButtons(s)}<button class="dchip" data-a="detail" data-v="${esc(s.id)}">Détails</button></div>
+      </div>`;
+    }
+    return html;
   }
 
   function render() {
     if (!isOpen()) return;
     const wrap = state.root.querySelector('.wrap');
-    const p = state.prefs;
+    const oldMain = wrap.querySelector('main');
+    const keepKey = state.tab + '|' + state.screen;
+    const keep = oldMain && state.lastKey === keepKey ? oldMain.scrollTop : 0;
+    state.lastKey = keepKey;
     if (!state.shifts) {
-      wrap.innerHTML = `<header><div class="row"><span class="spacer"></span>${APP ? '' : '<button data-a="close">Calendrier du site</button>'}</div></header>
-        <main><div class="empty">Les créneaux ne sont pas encore chargés.<br><br><button data-a="refresh">↻ Charger les créneaux</button><br><br><small>Si rien ne vient, recharge la page.</small></div></main>`;
+      wrap.innerHTML = `<main><div class="inner"><div class="th"><h1>Ma vue bénévolat</h1>${APP ? '' : '<button data-a="close">Site</button>'}</div><div class="empty">Chargement des créneaux…<br><button data-a="refresh">↻ Réessayer</button></div></div></main>`;
       return;
     }
-    const vis = visibleShifts();
-    const locCounts = countBy(s => s.loc.group, 'loc');
-    const fmtCounts = countBy(s => s.format.key, 'format');
-    const totalLoc = Object.values(locCounts).reduce((a, b) => a + b, 0);
-    const immHidden = hasDoneImmersion();
-
-    const formatChips = FAMILIES.map(fam => {
-      const items = [...FORMATS, OTHER_FORMAT].filter(f => f.fam === fam.key && (fmtCounts[f.key] || state.formats.includes(f.key)));
-      if (!items.length) return '';
-      const chips = items.map(f => {
-        const sel = state.formats.includes(f.key);
-        const hid = !state.formats.length && f.key === 'immersion' && immHidden;
-        return `<button class="chipf ${sel ? 'sel' : ''} ${hid ? 'hid' : ''}" style="--c:${f.color}" data-a="format" data-v="${f.key}" aria-pressed="${sel}" title="${hid ? 'Tu as déjà fait une immersion : masquée par défaut, clique pour l’afficher' : ''}"><span class="dot" style="background:${f.color}"></span>${esc(f.label)} <span class="c">${hid ? 'masquée' : fmtCounts[f.key] || 0}</span></button>`;
-      }).join('');
-      return `<span class="fam"><span class="famlabel">${esc(fam.label)}</span>${chips}</span>`;
-    }).join('');
-    const activeFilters = state.formats.length
-      ? `<button class="clear" data-a="allformats">Filtré : ${esc(state.formats.map(k => FORMAT_BY_KEY[k].tag).join(', '))} ✕</button>` : '';
-
-    const now = new Date();
-    const myNext = (state.shifts || []).filter(s => state.mine.has(s.id) && s.end > now);
-    const mineBar = myNext.length ? `<div class="mine-bar"><span class="lbl">Mes inscriptions</span>${myNext.map(s => `<button class="mchip" style="--c:${s.format.color}" data-a="detail" data-v="${esc(s.id)}">${esc(cap(fDayShort.format(s.start)))} ${fTime.format(s.start)} · ${esc(s.format.tag)} · ${esc(s.loc.short)}</button>`).join('')}</div>` : '';
-
-    const msg = state.message;
-    const msgHash = msg ? hash(msg) : '';
-    const banner = msg && p.dismissedMsg !== msgHash && !messageIsOutdated(msg)
-      ? `<div class="banner"><span class="txt">📣 ${esc(msg)}</span><button data-a="bannerToggle" title="Lire tout">⋯</button><button data-a="bannerClose" data-v="${msgHash}" title="Masquer ce message">✕</button></div>` : '';
-
-    const upd = state.updatedAt ? `à jour à ${fTime.format(state.updatedAt)}` : '';
-    const compact = isCompact();
-    const nActive = state.formats.length + (p.loc ? 1 : 0);
-    const atStart = state.cursor.getFullYear() * 12 + state.cursor.getMonth() <= now.getFullYear() * 12 + now.getMonth();
-    const nav = `<button class="ico" data-a="prev" aria-label="Mois précédent" ${atStart ? 'disabled' : ''}>‹</button><span class="period">${esc(cap((W.innerWidth < 380 ? fMonthShort : fMonth).format(state.cursor)))}</span><button class="ico" data-a="next" aria-label="Mois suivant">›</button>`;
-    const locSel = `<select data-a="loc" aria-label="Lieu">
-        <option value="">Tous les lieux (${totalLoc})</option>
-        ${LOC_OPTIONS.filter(o => locCounts[o.key] || o.key === p.loc).map(o => `<option value="${o.key}" ${o.key === p.loc ? 'selected' : ''}>${esc(o.label)} (${locCounts[o.key] || 0})</option>`).join('')}
-      </select>`;
-    const openCk = `<label class="ck"><input type="checkbox" data-a="onlyOpen" ${p.onlyOpen ? 'checked' : ''}> Seulement avec des places</label>`;
-    const oldMain = wrap.querySelector('main'), oldSheet = wrap.querySelector('.sheet');
-    const keep = [oldMain ? oldMain.scrollTop : 0, oldSheet ? oldSheet.scrollTop : 0];
-
-    if (compact) {
-      const sheet = state.filtersOpen ? `<div class="sheetbg" data-a="filters"><div class="sheet" data-stop="1" role="dialog" aria-label="Filtres">
-          <h2>Filtres</h2>${locSel}${openCk}
-          <div class="chips">${formatChips}</div>
-          <div class="actions"><button data-a="clearall" ${nActive ? '' : 'disabled'}>Tout effacer</button><button class="primary" data-a="filters">Voir ${vis.length} créneau${vis.length > 1 ? 'x' : ''}</button></div>
-        </div></div>` : '';
-      wrap.innerHTML = `<main>
-          <div class="mtop">${nav}<span class="spacer"></span><button class="ftoggle" data-a="filters" aria-expanded="${state.filtersOpen}">Filtres<span class="badge" ${nActive ? '' : 'hidden'}>${nActive}</span></button></div>
-          ${banner}${mineBar}
-          ${renderMonth(vis)}
-          <div class="foot"><button data-a="refresh">↻ Actualiser</button><span class="muted">${esc(upd)}</span><button data-a="close">Site d’origine ↗</button></div>
-        </main>${sheet}`;
+    if (state.screen === 'calendar') {
+      wrap.innerHTML = `<main><div class="inner">${renderCalendar()}</div></main>`;
     } else {
-      wrap.innerHTML = `<header>
-          <div class="row">${nav}<button data-a="today">Aujourd’hui</button>${locSel}${openCk}<span class="spacer"></span><span class="upd">${esc(upd)}</span><button class="ico" data-a="refresh" title="Recharger les créneaux" aria-label="Recharger">↻</button><button data-a="close">${APP ? 'Site d’origine ↗' : 'Calendrier du site'}</button></div>
-          ${banner}${mineBar}
-          <div class="row chips">${formatChips}${activeFilters}</div>
-        </header><main>${renderMonth(vis)}</main>`;
+      const t = TABS.find(x => x.k === state.tab) || TABS[0];
+      const body = { permco: renderPermco, parcours: renderParcours, formations: renderFormations, mine: renderMine }[t.k]();
+      const charte = state.charteOk === false ? '<div class="note warn">Le site indique que tu n’as pas encore approuvé la charte des bénévoles actualisée : il refusera les inscriptions tant qu’elle n’est pas approuvée. <button data-a="close" style="margin-top:6px">Ouvrir le site</button></div>' : '';
+      const nMine = state.shifts.filter(s => isMine(s) && isFuture(s)).length;
+      wrap.innerHTML = `<main><div class="inner">
+          <div class="th"><h1>${esc(t.title)}</h1><button class="ico" data-a="refresh" aria-label="Actualiser" title="Actualiser">↻</button><button data-a="cal">Calendrier</button></div>
+          ${charte}${body}
+          <div class="foot"><span class="muted">${state.updatedAt ? 'À jour à ' + fTime.format(state.updatedAt) : ''}</span><button data-a="close">Site d’origine ↗</button></div>
+        </div></main>
+        <nav class="tabs">${TABS.map(x => `<button class="${x.k === t.k ? 'on' : ''}" data-a="tab" data-v="${x.k}" aria-current="${x.k === t.k ? 'page' : 'false'}"><span class="bd"><svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[x.k]}</svg>${x.k === 'mine' && nMine ? `<b>${nMine}</b>` : ''}</span>${esc(x.label)}</button>`).join('')}</nav>`;
     }
-    const m = wrap.querySelector('main'), sh = wrap.querySelector('.sheet');
-    if (m) m.scrollTop = keep[0];
-    if (sh) sh.scrollTop = keep[1];
+    const m = wrap.querySelector('main');
+    if (m) m.scrollTop = keep;
   }
 
-  // Le lieu se lit par la forme et le texte : la couleur est réservée à la famille d'activité.
+  // ---------------------------------------------------------------- calendrier (vue secondaire)
+  function renderCalendar() {
+    const p = state.prefs;
+    const now = new Date();
+    const vis = visibleShifts();
+    const fmtCounts = countBy(s => s.format.key, 'format');
+    const atStart = state.cursor.getFullYear() * 12 + state.cursor.getMonth() <= now.getFullYear() * 12 + now.getMonth();
+    const chips = [...FORMATS, OTHER_FORMAT].filter(f => fmtCounts[f.key] || state.formats.includes(f.key)).map(f => {
+      const sel = state.formats.includes(f.key);
+      return `<button class="chipf ${sel ? 'sel' : ''}" style="--c:${f.color}" data-a="format" data-v="${f.key}" aria-pressed="${sel}"><span class="dot" style="background:${f.color}"></span>${esc(f.tag)} <span class="muted">${fmtCounts[f.key] || 0}</span></button>`;
+    }).join('');
+    return `<div class="calh"><button class="back" data-a="back">‹ Retour</button><span class="spacer"></span>
+        <button class="ico" data-a="prev" aria-label="Mois précédent" ${atStart ? 'disabled' : ''}>‹</button><span class="period">${esc(cap((W.innerWidth < 380 ? fMonthShort : fMonth).format(state.cursor)))}</span><button class="ico" data-a="next" aria-label="Mois suivant">›</button></div>
+      ${chipsRow(LOC_CHIPS.map(x => ({ v: x.v === 'ailleurs' ? 'other' : x.v, l: x.l })), p.loc, 'calloc')}
+      <div class="chips">${state.formats.length ? '<button class="chip on" data-a="allformats">Tout ✕</button>' : ''}${chips}</div>
+      ${renderMonth(vis)}`;
+  }
+
   const locBadge = s => `<span class="site ${s.loc.group}">${esc(s.loc.short)}</span>`;
   // Dans une case du mois : V = Victoires, L = La Villette, + = ailleurs ou visio
   function siteCounts(items) {
@@ -749,7 +893,7 @@
     for (let d = startD; d <= end; d = addDays(d, 1)) {
       const k = dayKey(d);
       const items = map.get(k) || [];
-      const cls = ['day', d.getMonth() !== c.getMonth() ? 'out' : '', k === todayK ? 'today' : '', k < todayK ? 'past' : ''].join(' ');
+      const cls = ['daybox', d.getMonth() !== c.getMonth() ? 'out' : '', k === todayK ? 'today' : '', k < todayK ? 'past' : ''].join(' ');
       html += `<div class="${cls}"><div class="dnum"><span>${d.getDate()}</span>${items.length ? `<span class="n">${items.length}</span>` : ''}</div>
         <div class="list">${items.map(s => chip(s, showLoc)).join('')}</div></div>`;
     }
@@ -797,119 +941,205 @@
     return `<div class="month">${html}</div>${legend}${below}`;
   }
 
+
+  // ---------------------------------------------------------------- fiches
+  const mapsUrl = s => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.loc.addr)}`;
+  // Liens d'agenda générés par le site d'Emmaüs Connect lui-même (même service que son bouton « Ajouter à »)
+  function icsUrl(s, f) {
+    const q = k => encodeURIComponent(k || '');
+    return `https://emmaus-connect.org/ical/event.php?f=${f}&c=${q(s.title)}&s=${q(s.startRaw)}&e=${s.dur}&d=${q(s.descRaw)}&l=${q(s.icsLoc)}`;
+  }
+  const agendaButtons = s => `<a class="dchip" style="text-decoration:none;color:inherit;border:1px solid #d1d5db" href="${icsUrl(s, 'ical')}" target="_blank" rel="noopener">＋ Apple / Outlook</a><a class="dchip" style="text-decoration:none;color:inherit;border:1px solid #d1d5db" href="${icsUrl(s, 'gcal')}" target="_blank" rel="noopener">＋ Google</a>`;
+
+  function shiftSheet(s) {
+    const mine = isMine(s), now = new Date();
+    const arr = arrivalOf(s);
+    const c = s.format.key === 'cours' ? cohorts().find(x => x.jobId === s.jobId) : null;
+    const vol = s.volWanted ? `${plural(s.volLeft, 'place libre', 'places libres')} sur ${s.volWanted}` : 'Pas de place bénévole';
+    let prereq = '';
+    if (s.prereq && !s.prereq.soft) {
+      const next = (state.shifts || []).filter(x => x.format.key === 'formation' && unlockOf(x).key === s.format.key && canTake(x))
+        .sort((a, b) => (a.loc.group === s.loc.group ? 0 : 1) - (b.loc.group === s.loc.group ? 0 : 1) || a.start - b.start).slice(0, 3);
+      prereq = `<div class="note warn">🎓 ${esc(s.prereq.text)}${next.length ? `<div class="dates">${next.map(x => `<button class="dchip" data-a="detail" data-v="${esc(x.id)}">${esc(cap(fDayShort.format(x.start)))} ${fTime.format(x.start)} · ${esc(x.loc.short)}</button>`).join('')}</div>` : ''}</div>`;
+    }
+    let action;
+    if (mine) action = `<button class="danger" data-a="cancel" data-v="${esc(s.id)}" ${s.start <= now ? 'disabled' : ''}>Me désinscrire</button>`;
+    else if (canTake(s)) action = `<button class="primary" data-a="register" data-v="${esc(s.id)}">M’inscrire</button>`;
+    else action = `<button disabled>${s.start <= now ? 'Créneau passé' : 'Complet'}</button>`;
+    return `<div class="body">
+        <button class="back" data-a="closedetail">‹ Retour</button>
+        <h2>${esc(s.short)}</h2>
+        <div class="orig">${esc(s.title)}</div>
+        ${mine ? '<p><b>✓ Tu es inscrit·e.</b></p>' : ''}
+        <div class="kv">
+          <span class="k">🗓</span><span><b>${esc(cap(fLong.format(s.start)))}</b><br>${fTime.format(s.start)}–${fTime.format(s.end)} · arrive vers ${esc(arr.text)} <small>(${esc(arr.src)})</small></span>
+          <span class="k">📍</span><span><b>${esc(s.loc.label)}</b>${s.loc.addr ? `<br><a href="${mapsUrl(s)}" target="_blank" rel="noopener">${esc(s.loc.addr)}</a>` : ''}${s.loc.link ? `<br><a href="${esc(s.loc.link)}" target="_blank" rel="noopener">Lien visio</a>` : ''}</span>
+          <span class="k">👥</span><span>${esc(vol)}${s.names.length ? `<br><small>Déjà inscrit·es : ${esc(s.names.join(', '))}</small>` : ''}${s.animNames.length ? `<br><small>Animation : ${esc(s.animNames.join(', '))}</small>` : ''}</span>
+          ${s.seance ? `<span class="k">#</span><span>${s.seanceKind === 'semaine' ? 'Semaine' : 'Séance'} ${esc(s.seance)}${c && c.nTot && s.seanceKind !== 'semaine' ? ` sur ${c.nTot}` : ''}</span>` : ''}
+        </div>
+        ${c ? `<button class="more" data-a="job" data-v="${esc(s.jobId)}">Voir tout le parcours (${plural(c.fut.length, 'séance')} à venir) →</button>` : ''}
+        ${prereq}
+        ${s.desc ? `<h3>Description</h3><div class="desc">${esc(s.desc)}</div>` : ''}
+        ${mine ? `<h3>Mon agenda</h3><div class="dates">${agendaButtons(s)}</div>` : ''}
+      </div>
+      <div class="actions">${action}</div>`;
+  }
+
+  function jobSheet(c) {
+    const now = new Date();
+    const sel = state.sel;
+    const desc = [...new Set([c.s0.shiftDesc, c.s0.jobDesc].filter(Boolean))].join('\n\n');
+    const rows = c.list.map(x => {
+      const mine = isMine(x), past = x.end < now, can = canTake(x);
+      const box = can ? `<input type="checkbox" data-a="sel" data-v="${esc(x.id)}" ${sel.has(x.id) ? 'checked' : ''} aria-label="Choisir ${esc(fDayShort.format(x.start))}">` : `<span>${mine ? '✓' : ''}</span>`;
+      return `<label class="sess ${past ? 'past' : ''}">${box}<span><b>${esc(cap(fDayShort.format(x.start)))}</b> ${fTime.format(x.start)}–${fTime.format(x.end)}<br><span class="n">${esc(cap(seanceLabel(x)))}${c.nTot && x.seanceKind !== 'semaine' && x.seance ? ` sur ${c.nTot}` : ''}</span></span>${plHtml(x)}</label>`;
+    }).join('');
+    const nSel = [...sel].filter(id => c.list.some(x => x.id === id)).length;
+    return `<div class="body">
+        <button class="back" data-a="closedetail">‹ Retour</button>
+        <span class="status ${c.status.cls}">${esc(c.status.text)}</span>
+        <h2>${esc(c.title)}</h2>
+        <div class="orig">${esc(c.s0.title)}</div>
+        <div class="kv">
+          <span class="k">📍</span><span><b>${esc(c.place)}</b>${c.s0.loc.addr ? `<br><a href="${mapsUrl(c.s0)}" target="_blank" rel="noopener">${esc(c.s0.loc.addr)}</a>` : ''}</span>
+          <span class="k">🗓</span><span>${esc(periodText(c))}<br>${esc(c.rhythm)}</span>
+          <span class="k">👥</span><span>Même groupe de personnes à chaque séance.${c.weekly ? ' Ici, le numéro correspond à la semaine : le parcours a lieu plusieurs jours par semaine.' : ''}</span>
+        </div>
+        ${desc ? `<h3>Ce qu’on y fait</h3><div class="desc">${esc(desc)}</div>` : '<p class="muted">Le site ne donne pas de description pour ce parcours.</p>'}
+        <h3>Séances</h3>
+        ${c.open ? '<p class="muted" style="margin:0 0 4px">Coche les séances qui te conviennent.</p>' : ''}
+        ${c.open > 1 ? `<button class="dchip" data-a="selall" data-v="${esc(c.jobId)}" style="margin-bottom:4px">Tout cocher (${c.open})</button>` : ''}
+        <div>${rows}</div>
+      </div>
+      <div class="actions"><button class="primary" data-a="registerSel" ${nSel ? '' : 'disabled'}>${nSel ? `M’inscrire à ${plural(nSel, 'séance')}` : 'Choisis des séances'}</button></div>`;
+  }
+
+  function confirmSheet(cf) {
+    const list = cf.ids.map(id => state.shifts.find(x => x.id === id)).filter(Boolean);
+    const li = list.map(s => `<li><b>${esc(cap(fDayShort.format(s.start)))} ${fTime.format(s.start)}–${fTime.format(s.end)}</b> · ${esc(s.short)} · ${esc(s.loc.short)}</li>`).join('');
+    if (cf.result) {
+      return `<div class="confirm" data-stop="1" role="dialog"><h2>${cf.result.ok === list.length ? (cf.action === 'cancel' ? 'Désinscription faite' : 'C’est noté !') : 'Pas tout à fait'}</h2>
+        <ul>${cf.result.lines.map(l => `<li>${esc(l)}</li>`).join('')}</ul>
+        ${cf.action === 'register' && cf.result.ok ? '<p class="muted">Tu retrouves ces créneaux dans « Mes créneaux », avec l’ajout à ton agenda.</p>' : ''}
+        <div class="actions">${cf.action === 'register' && cf.result.ok ? '<button data-a="tab" data-v="mine">Mes créneaux</button>' : ''}<button class="primary" data-a="confirmno">OK</button></div></div>`;
+    }
+    const verb = cf.action === 'cancel' ? 'Te désinscrire' : 'T’inscrire';
+    return `<div class="confirm" data-stop="1" role="dialog" aria-label="Confirmation">
+      <h2>${verb} ${list.length > 1 ? `à ${list.length} créneaux` : 'à ce créneau'} ?</h2>
+      <ul>${li}</ul>
+      ${cf.warn ? `<div class="note warn">${esc(cf.warn)}</div>` : ''}
+      <p class="muted" style="font-size:13px">${cf.action === 'cancel' ? 'Ta place sera libérée sur le site d’Emmaüs Connect.' : 'L’inscription est enregistrée sur le site d’Emmaüs Connect, comme avec son propre bouton.'}</p>
+      <div class="actions"><button data-a="confirmno">Annuler</button><button class="primary" data-a="confirmyes" ${cf.block ? 'disabled' : ''}>${cf.action === 'cancel' ? 'Me désinscrire' : 'Confirmer'}</button></div></div>`;
+  }
+
   function renderModal() {
     if (!state.root) return;
     const slot = state.root.querySelector('.modal-slot');
-    const s = isOpen() && state.detail && (state.shifts || []).find(x => x.id === state.detail);
-    if (!s) { slot.innerHTML = ''; return; }
-    const mine = state.mine.has(s.id);
-    const now = new Date();
-    const vol = s.volWanted ? `${s.volLeft} place${s.volLeft > 1 ? 's' : ''} libre${s.volLeft > 1 ? 's' : ''} sur ${s.volWanted}` : 'pas de place bénévole sur ce créneau';
-    const af = s.afWanted ? `${s.afLeft} libre${s.afLeft > 1 ? 's' : ''} sur ${s.afWanted} <small>(rôle d’animation ou de formation, pour les bénévoles qui animent déjà)</small>` : '';
-    const maps = s.loc.addr ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.loc.addr)}` : '';
-    const arr = arrivalOf(s);
-
-    // Toutes les séances du même parcours / de la même activité récurrente
-    let series = '';
-    const sib = (state.byJob.get(s.jobId) || []);
-    if (s.format.key === 'cours' && sib.length > 1) {
-      const fut = sib.filter(x => x.end >= now);
-      const open = fut.filter(x => x.open).length;
-      const hours = x => `${fTime.format(x.start)}–${fTime.format(x.end)}`;
-      const dayBtn = (x, withTime) => {
-        const m = state.mine.has(x.id);
-        return `<button class="dchip ${x.id === s.id ? 'cur' : ''} ${x.end < now ? 'past' : ''} ${x.open ? '' : 'full'}" data-a="detail" data-v="${esc(x.id)}">${esc(cap(fDayShort.format(x.start)))}${withTime === true ? ' ' + hours(x) : ''} <span class="pl">${placesText(x, m)}</span></button>`;
-      };
-      let rows;
-      if (s.seanceKind === 'semaine') {
-        // une ligne par semaine du parcours, avec ses jours
-        const weeks = new Map();
-        sib.forEach(x => { const k = x.seance || '?'; if (!weeks.has(k)) weeks.set(k, []); weeks.get(k).push(x); });
-        rows = [...weeks.entries()].map(([k, list]) => {
-          const same = list.every(x => hours(x) === hours(list[0]));
-          return `<div class="wrow ${list.some(x => x.id === s.id) ? 'cur' : ''}"><div class="wl">Semaine ${esc(k)} ${same ? `<span class="muted">· ${hours(list[0])}</span>` : ''}</div><div class="wd">${list.map(x => dayBtn(x, !same)).join('')}</div></div>`;
-        }).join('');
-      } else {
-        rows = sib.map(x => {
-          const m = state.mine.has(x.id);
-          return `<button class="srow ${x.id === s.id ? 'cur' : ''} ${x.end < now ? 'past' : ''} ${x.open ? '' : 'full'}" data-a="detail" data-v="${esc(x.id)}">
-            <span>${esc(cap(fDayShort.format(x.start)))} · ${fTime.format(x.start)}–${fTime.format(x.end)}${x.seance ? ` · séance ${esc(x.seance)}` : ''}</span>
-            <span class="pl">${placesText(x, m)}</span></button>`;
-        }).join('');
-      }
-      const rhythm = s.seanceKind === 'semaine' ? ' Ce parcours a lieu plusieurs jours par semaine : tu peux venir sur les jours qui te conviennent.' : '';
-      series = `<h4>Calendrier du parcours (${sib.length} créneaux)</h4>
-        <div class="muted" style="font-size:12.5px;margin-bottom:6px">Un parcours suit le même groupe dans la durée : l’équipe compte sur une présence régulière.${rhythm} ${fut.length} créneau${fut.length > 1 ? 'x' : ''} à venir, dont ${open} avec des places.</div>
-        <div class="series">${rows}</div>`;
-    }
-
-    // Conseil avant une première fois
-    let prereq = '';
-    if (s.prereq) {
-      let links = '';
-      if (s.prereq.formationCat) {
-        const next = (state.shifts || []).filter(x => x.format.key === 'formation' && x.open && x.end > now && s.prereq.formationCat.test(fold(x.cat)))
-          .sort((a, b) => (a.loc.group === s.loc.group ? 0 : 1) - (b.loc.group === s.loc.group ? 0 : 1) || a.start - b.start).slice(0, 3);
-        if (next.length) links = `<div class="series" style="margin-top:6px">${next.map(x => `<button class="srow" data-a="detail" data-v="${esc(x.id)}"><span>🎓 ${esc(cap(fDayShort.format(x.start)))} · ${fTime.format(x.start)} · ${esc(x.loc.short)}</span><span class="pl">${placesText(x, state.mine.has(x.id))}</span></button>`).join('')}</div>`;
-      }
-      prereq = `<div class="tip ${s.prereq.soft ? '' : 'warn'}">${s.prereq.soft ? 'ℹ️' : '🎓'} ${esc(s.prereq.text)}${links}<div style="margin-top:4px;font-size:11.5px;opacity:.8">Conseil tiré des descriptions du site. Le site peut aussi refuser une inscription selon ton profil.</div></div>`;
-    }
-
-    slot.innerHTML = `<div class="modal" data-a="closedetail"><div class="card" data-stop="1" role="dialog" aria-label="${esc(s.title)}">
-      <span class="pill" style="--c:${s.format.color}">${esc(s.format.label)}</span>
-      ${s.cat ? `<span class="pill g">${esc(s.cat)}</span>` : ''}
-      ${mine ? '<span class="pill" style="--c:#111827">✓ Tu es inscrit·e</span>' : ''}
-      <h2>${esc(s.title)}</h2>
-      <dl class="kv">
-        <dt>Quand</dt><dd>${esc(cap(fLong.format(s.start)))}<br>${fTime.format(s.start)} – ${fTime.format(s.end)} (${String(s.dur).replace('.', ',')} h)</dd>
-        <dt>Arrivée</dt><dd>${esc(arr.text)} <small>(${esc(arr.src)})</small></dd>
-        <dt>Lieu</dt><dd>${esc(s.loc.label)}${s.loc.addr ? `<br>${esc(s.loc.addr)} · <a href="${maps}" target="_blank" rel="noopener">Plan</a>` : ''}${s.loc.link ? `<br><a href="${esc(s.loc.link)}" target="_blank" rel="noopener">Lien visio</a>` : ''}</dd>
-        <dt>Places bénévoles</dt><dd>${esc(vol)}</dd>
-        ${s.names.length ? `<dt>Bénévoles inscrit·es</dt><dd>${esc(s.names.join(', '))}</dd>` : ''}
-        ${af ? `<dt>Places anim./form.</dt><dd>${af}</dd>` : ''}
-        ${s.animNames.length ? `<dt>Anim./form.</dt><dd>${esc(s.animNames.join(', '))}</dd>` : ''}
-        ${s.seance ? `<dt>${s.seanceKind === 'semaine' ? 'Semaine' : 'Séance'}</dt><dd>n° ${esc(s.seance)}</dd>` : ''}
-        ${s.theme ? `<dt>Thématique</dt><dd>${esc(s.theme)}</dd>` : ''}
-        ${s.participants ? `<dt>Participants</dt><dd>${esc(s.participants)} inscrits</dd>` : ''}
-      </dl>
-      ${prereq}
-      ${s.desc ? `<h4>Description</h4><div class="desc">${esc(s.desc)}</div>` : ''}
-      ${series}
-      <div class="actions">
-        <button data-a="closedetail">Fermer</button>
-        <button class="primary" data-a="gonative" data-v="${esc(s.id)}">${mine ? 'Voir / me désinscrire sur le site →' : (!s.open ? 'Voir sur le site →' : 'S’inscrire sur le site →')}</button>
-      </div></div></div>`;
-    const card = slot.querySelector('.card');
-    if (card) card.scrollTop = 0;
+    if (!isOpen()) { slot.innerHTML = ''; return; }
+    let sheet = '';
+    const d = state.detail;
+    if (d && d.kind === 'shift') { const s = (state.shifts || []).find(x => x.id === d.id); if (s) sheet = shiftSheet(s); }
+    if (d && d.kind === 'job') { const c = cohorts().find(x => x.jobId === d.id); if (c) sheet = jobSheet(c); }
+    const oldSheet = slot.querySelector('.sheet');
+    const keep = oldSheet && state.lastDetail === JSON.stringify(d) ? oldSheet.scrollTop : 0;
+    state.lastDetail = JSON.stringify(d);
+    slot.innerHTML = (sheet ? `<div class="modal" data-a="closedetail"><div class="sheet" data-stop="1" role="dialog">${sheet}</div></div>` : '')
+      + (state.confirm ? `<div class="modal" data-a="confirmno" style="z-index:2147483002">${confirmSheet(state.confirm)}</div>` : '');
+    const sh = slot.querySelector('.sheet');
+    if (sh) sh.scrollTop = keep;
   }
 
+  // ---------------------------------------------------------------- inscription
+  // Mêmes appels que le site (registerForShift / cancelRegistrationForShift), jamais en tant qu'animateur·ice.
+  async function apex(name, shiftId) {
+    if (APP) return APP.call(name, shiftId);
+    if (!state.template) await buildTemplate();
+    const ck = contactKey();
+    if (!state.template || !ck) throw new Error('contexte du site introuvable');
+    const params = name === 'registerForShift' ? { shiftId, contactKey: ck, asObserver: false } : { shiftId, contactKey: ck };
+    const p = new URLSearchParams(state.template.body);
+    p.set('message', JSON.stringify({ actions: [{ id: 'ecvw;a', descriptor: 'apex://VolunteerCalendarController/ACTION$' + name, callingDescriptor: 'UNKNOWN', params }] }));
+    const r = await origFetch(`/benevolat/s/sfsites/aura?r=ecvw&other.VolunteerCalendar.${name}=1`, {
+      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' }, body: p.toString(), credentials: 'include',
+    });
+    const res = JSON.parse((await r.text()).replace(/^\s*while\(1\);\s*/, '').replace(/^\s*\/\*ERROR\*\/\s*/, ''));
+    const a = (res.actions || [])[0] || {};
+    return { state: a.state || 'ERROR', returnValue: a.returnValue };
+  }
+
+  const overlaps = (a, b) => a.start < b.end && b.start < a.end;
+  const isWebcafe = s => /webcaf/i.test(s.title);
+  function askRegister(ids) {
+    const list = ids.map(id => state.shifts.find(x => x.id === id)).filter(Boolean);
+    const mineList = state.shifts.filter(isMine);
+    const clash = list.find(s => !isWebcafe(s) && mineList.some(m => !isWebcafe(m) && overlaps(s, m)));
+    let warn = '', block = false;
+    if (state.charteOk === false) { warn = 'Le site refusera l’inscription : la charte des bénévoles actualisée n’est pas encore approuvée.'; block = true; }
+    else if (clash) { warn = `Tu es déjà inscrit·e à un créneau qui chevauche le ${fDayShort.format(clash.start)} à ${fTime.format(clash.start)}. Le site ne l’accepte pas : décoche-le d’abord.`; block = true; }
+    state.confirm = { action: 'register', ids: list.map(s => s.id), warn, block };
+    renderModal();
+  }
+  async function runConfirm() {
+    const cf = state.confirm;
+    if (!cf || cf.block || cf.running) return;
+    cf.running = true;
+    setBusy(true);
+    const lines = []; let ok = 0;
+    for (const id of cf.ids) {
+      const s = state.shifts.find(x => x.id === id);
+      const lbl = s ? `${cap(fDayShort.format(s.start))} ${fTime.format(s.start)}` : id;
+      try {
+        const r = await apex(cf.action === 'cancel' ? 'cancelRegistrationForShift' : 'registerForShift', id);
+        // Le site traite une valeur de retour « true » comme un échec de l'inscription
+        const good = r.state === 'SUCCESS' && r.returnValue !== true;
+        if (good) ok++;
+        lines.push(`${lbl} : ${good ? (cf.action === 'cancel' ? 'désinscrit·e' : 'inscrit·e') : 'refusé par le site'}`);
+      } catch (e) {
+        lines.push(`${lbl} : échec (${e.message || 'réseau'})`);
+      }
+    }
+    await refresh(true);
+    state.sel = new Set();
+    cf.running = false;
+    cf.result = { ok, lines };
+    setBusy(false);
+    render(); renderModal();
+  }
+
+  // ---------------------------------------------------------------- interactions
   function onClick(e) {
     const el = e.target.closest('[data-a]');
     if (!el) return;
-    if (el.dataset.a === 'closedetail' && e.target.closest('[data-stop]') && !e.target.closest('button')) return;
+    if (['closedetail', 'confirmno'].includes(el.dataset.a) && e.target.closest('[data-stop]') && !e.target.closest('button')) return;
+    if (el.tagName === 'INPUT') return; // les cases à cocher passent par « change »
     const p = state.prefs;
     const a = el.dataset.a, v = el.dataset.v;
     switch (a) {
       case 'close': closeView(); return;
       case 'refresh': refresh(); return;
+      case 'tab': state.tab = p.tab = v; state.screen = 'tabs'; state.detail = null; state.confirm = null; savePrefs(); render(); renderModal(); return;
+      case 'cal': state.screen = 'calendar'; render(); return;
+      case 'calfmt': state.formats = [v]; state.screen = 'calendar'; render(); return;
+      case 'back': state.screen = 'tabs'; render(); return;
+      case 'pcloc': p.pcLoc = v; break;
+      case 'pctod': p.pcTod = v; break;
+      case 'calloc': p.loc = v; break;
+      case 'more': state.pcDays += 14; render(); return;
       case 'prev': state.cursor = startOfDay(new Date(state.cursor.getFullYear(), state.cursor.getMonth() - 1, 1)); render(); return;
       case 'next': state.cursor = startOfDay(new Date(state.cursor.getFullYear(), state.cursor.getMonth() + 1, 1)); render(); return;
-      case 'today': state.cursor = startOfDay(new Date()); render(); return;
-      case 'format': {
-        state.formats = state.formats.includes(v) ? state.formats.filter(x => x !== v) : [...state.formats, v];
-        render(); return;
-      }
+      case 'format': state.formats = state.formats.includes(v) ? state.formats.filter(x => x !== v) : [...state.formats, v]; render(); return;
       case 'allformats': state.formats = []; render(); return;
-      case 'clearall': state.formats = []; p.loc = ''; break;
-      case 'filters':
-        if (e.target.closest('[data-stop]') && !e.target.closest('button')) return;
-        state.filtersOpen = !state.filtersOpen; render(); return;
       case 'selday': state.selDay = v; render(); return;
-      case 'bannerToggle': el.closest('.banner').classList.toggle('open'); return;
       case 'bannerClose': p.dismissedMsg = v; break;
-      case 'detail': state.detail = v; renderModal(); return;
+      case 'detail': state.detail = { kind: 'shift', id: v }; renderModal(); return;
+      case 'job': state.detail = { kind: 'job', id: v }; renderModal(); return;
       case 'closedetail': state.detail = null; renderModal(); return;
-      case 'gonative': { const s = state.shifts.find(x => x.id === v); if (s) jumpToNative(s.start, s); return; }
+      case 'selall': { const c = cohorts().find(x => x.jobId === v); if (c) c.fut.filter(canTake).forEach(x => state.sel.add(x.id)); renderModal(); return; }
+      case 'register': askRegister([v]); return;
+      case 'registerSel': askRegister([...state.sel]); return;
+      case 'cancel': state.confirm = { action: 'cancel', ids: [v] }; renderModal(); return;
+      case 'confirmyes': runConfirm(); return;
+      case 'confirmno': if (state.confirm && state.confirm.running) return; state.confirm = null; renderModal(); return;
       default: return;
     }
     savePrefs();
@@ -918,17 +1148,13 @@
 
   function onChange(e) {
     const el = e.target;
-    const p = state.prefs;
-    switch (el.dataset.a) {
-      case 'loc': p.loc = el.value; break;
-      case 'onlyOpen': p.onlyOpen = el.checked; break;
-      default: return;
+    if (el.dataset.a === 'sel') {
+      if (el.checked) state.sel.add(el.dataset.v); else state.sel.delete(el.dataset.v);
+      renderModal();
     }
-    savePrefs();
-    render();
   }
 
-  function setBusy(b) { if (state.root) state.root.querySelector('.wrap').classList.toggle('busy', b); }
+  function setBusy(b) { if (state.root) state.root.querySelectorAll('.wrap,.modal').forEach(x => x.classList.toggle('busy', b && !x.querySelector('.confirm'))); }
 
   let toastTimer;
   function toast(msg) {
@@ -1019,6 +1245,7 @@
   }
 
   function onData() {
+    if (!state.tab) state.tab = state.prefs.tab || 'permco';
     updateFab();
     if (!state.autoOpened && state.shifts) { state.autoOpened = true; openView(); return; }
     render();
@@ -1026,7 +1253,7 @@
   }
 
   W.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && isOpen()) { if (state.detail) { state.detail = null; renderModal(); } else if (!APP) closeView(); }
+    if (e.key === 'Escape' && isOpen()) { if (state.confirm) { if (!state.confirm.running) { state.confirm = null; renderModal(); } } else if (state.detail) { state.detail = null; renderModal(); } else if (state.screen === 'calendar') { state.screen = 'tabs'; render(); } else if (!APP) closeView(); }
   });
   let rz;
   W.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { render(); }, 200); });

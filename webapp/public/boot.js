@@ -10,6 +10,11 @@
     window.ECV_APP = {
       contactKey: () => u.searchParams.get('contactKey'),
       load: contactKey => fetch('/api/calendar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contactKey }) }),
+      call: async (name, shiftId) => {
+        const r = await fetch('/api/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ contactKey: u.searchParams.get('contactKey'), name, shiftId }) });
+        if (!r.ok) throw new Error('relais ' + r.status);
+        return r.json();
+      },
       openSite: () => { window.open(u.href, '_blank', 'noopener'); },
     };
     const s = document.createElement('script');

@@ -1,5 +1,5 @@
-// Relais : lit les créneaux d'Emmaüs Connect pour le contactKey fourni par le navigateur. Lecture seule,
-// rien n'est stocké ni journalisé, et seuls les champs affichés sont renvoyés (noms des inscrit·es réduits à « Prénom I. »).
+// Relais : lit les créneaux d'Emmaüs Connect pour le contactKey fourni par le navigateur, et transmet
+// l'inscription ou la désinscription confirmée dans l'app (mêmes appels que le site). Rien n'est stocké ni journalisé, et seuls les champs affichés sont renvoyés (noms des inscrit·es réduits à « Prénom I. »).
 const SITE = 'https://site.emmaus-connect.org';
 const BASE = SITE + '/benevolat/s/';
 const CTRL = 'apex://VolunteerCalendarController/ACTION$';
@@ -36,15 +36,16 @@ async function context(fresh) {
   return ctx;
 }
 
-async function callAura(contactKey, fresh) {
-  const action = (id, name) => ({ id, descriptor: CTRL + name, callingDescriptor: 'UNKNOWN', params: { contactKey } });
+async function callAura(contactKey, fresh, actions) {
+  const action = (id, name, extra) => ({ id, descriptor: CTRL + name, callingDescriptor: 'UNKNOWN', params: { contactKey, ...extra } });
   const body = new URLSearchParams({
-    message: JSON.stringify({ actions: [action('ecv1;a', 'getCalendarData'), action('ecv2;a', 'getShiftsForCurrentUser')] }),
+    message: JSON.stringify({ actions: (actions || [['ecv1;a', 'getCalendarData'], ['ecv2;a', 'getShiftsForCurrentUser']]).map(a => action(...a)) }),
     'aura.context': JSON.stringify({ ...(await context(fresh)), dn: [], globals: {}, uad: true }),
     'aura.pageURI': '/benevolat/s/',
     'aura.token': 'null',
   });
-  const r = await fetch(BASE + 'sfsites/aura?r=ecv&other.VolunteerCalendar.getCalendarData=1', {
+  const name = actions ? actions[0][1] : 'getCalendarData';
+  const r = await fetch(BASE + `sfsites/aura?r=ecv&other.VolunteerCalendar.${name}=1`, {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' }, body,
   });
   const text = (await r.text()).replace(/^\s*while\(1\);\s*/, '').replace(/^\s*\/\*ERROR\*\/\s*/, '');
@@ -68,7 +69,7 @@ async function calendar(request, url) {
     const rv = all.returnValue;
     return json(200, { actions: [
       { id: 'ecv1;a', state: 'SUCCESS', returnValue: {
-        contactInfo: pick(rv.contactInfo || {}, ['calendarMessage']),
+        contactInfo: pick(rv.contactInfo || {}, ['calendarMessage', 'isValidSignatureCharte']),
         shiftList: (rv.shiftList || []).map(s => ({ ...pick(s, SHIFT), GW_Volunteers__Volunteer_Hours__r: hours(s), GW_Volunteers__Volunteer_Job__r: pick(s.GW_Volunteers__Volunteer_Job__r || {}, JOB) })),
       } },
       ...(mine ? [{ id: 'ecv2;a', state: 'SUCCESS', returnValue: (mine.returnValue || []).map(h => pick(h, ['GW_Volunteers__Volunteer_Shift__c'])) }] : []),
@@ -76,9 +77,29 @@ async function calendar(request, url) {
   } catch { return json(502, { error: 'site injoignable' }); }
 }
 
+// Inscription / désinscription : seules ces deux actions, et jamais en tant qu'animateur·ice (asObserver: false)
+const WRITES = { registerForShift: { asObserver: false }, cancelRegistrationForShift: {} };
+async function action(request, url) {
+  if (request.method !== 'POST') return json(405, { error: 'méthode' });
+  if (request.headers.get('Origin') !== url.origin) return json(403, { error: 'origine' });
+  let b = {};
+  try { b = await request.json(); } catch { /* corps invalide */ }
+  if (typeof b.contactKey !== 'string' || !/^[\w\-+/=.%]{6,200}$/.test(b.contactKey)) return json(400, { error: 'clé' });
+  if (!Object.hasOwn(WRITES, b.name) || typeof b.shiftId !== 'string' || !/^[a-zA-Z0-9]{15,18}$/.test(b.shiftId)) return json(400, { error: 'action' });
+  try {
+    const run = fresh => callAura(b.contactKey, fresh, [['ecvw;a', b.name, { shiftId: b.shiftId, ...WRITES[b.name] }]]);
+    const actions = (await run(false)) || (await run(true));
+    const a = (actions || []).find(x => x.id === 'ecvw;a');
+    if (!a) return json(502, { error: 'réponse du site' });
+    return json(200, { state: a.state, returnValue: typeof a.returnValue === 'boolean' ? a.returnValue : null });
+  } catch { return json(502, { error: 'site injoignable' }); }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    return url.pathname === '/api/calendar' ? calendar(request, url) : env.ASSETS.fetch(request);
+    if (url.pathname === '/api/calendar') return calendar(request, url);
+    if (url.pathname === '/api/action') return action(request, url);
+    return env.ASSETS.fetch(request);
   },
 };
