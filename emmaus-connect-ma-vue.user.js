@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Emmaüs Connect – Ma vue calendrier
 // @namespace    perso.emmaus-connect
-// @version      5.2.1
+// @version      5.3.0
 // @description  Ton calendrier de bénévole Emmaüs Connect en vue semaine : tes activités, tes lieux, tes créneaux, inscription en un geste.
 // @match        https://site.emmaus-connect.org/benevolat/s/*
 // @icon         https://raw.githubusercontent.com/pierreipi/emmaus-connect-ma-vue/main/webapp/public/icon.svg
@@ -65,7 +65,7 @@
   };
 
   // ---------------------------------------------------------------- préférences
-  function defaults() { return { loc: '', onlyOpen: true, dismissedMsg: '', acts: ['permco', 'cours', 'atelier'], sites: ['victoires'], showFull: true, ptypes: null, seenCohorts: null }; }
+  function defaults() { return { loc: '', onlyOpen: true, dismissedMsg: '', acts: ['permco', 'cours', 'atelier'], sites: ['victoires'], showFull: true, ptypes: null, seenCohorts: null, viewSite: 'victoires' }; }
   function loadPrefs() {
     try { return Object.assign(defaults(), JSON.parse(localStorage.getItem(PREFS_KEY) || '{}')); }
     catch (e) { return defaults(); }
@@ -428,17 +428,25 @@
     }).filter(s => !isNaN(s.start)).sort((a, b) => a.start - b.start || a.loc.short.localeCompare(b.loc.short, 'fr') || a.short.localeCompare(b.short, 'fr'));
     state.byJob = new Map();
     state.shifts.forEach(s => { if (!state.byJob.has(s.jobId)) state.byJob.set(s.jobId, []); state.byJob.get(s.jobId).push(s); });
-    // Dans certains parcours (ex. 50h), le « numéro de séance » est répété sur plusieurs jours : c'est en fait une semaine
+    // Dans certains parcours (ex. 50h), le « numéro de séance » est répété sur plusieurs jours : c'est en fait une semaine.
+    // Les jours de cours étant fixes (lun., mar., jeu., ven.), on en déduit le vrai numéro de séance :
+    // semaine 3, lundi → séance 9. Vérifié sur le 50h #6, dont le créneau salarié porte les numéros de séance réels.
     state.byJob.forEach(list => {
       const nums = list.map(x => x.seance).filter(Boolean);
-      const weekly = new Set(nums).size < nums.length;
-      list.forEach(x => { x.seanceKind = weekly ? 'semaine' : 'séance'; });
+      if (new Set(nums).size === nums.length) return;
+      const weekday = x => (x.start.getDay() + 6) % 7;
+      const days = [...new Set(list.map(weekday))].sort();
+      list.forEach(x => {
+        if (!x.seance) return;
+        x.week = +x.seance;
+        x.seance = (x.week - 1) * days.length + days.indexOf(weekday(x)) + 1;
+      });
     });
     state.updatedAt = new Date();
   }
 
-  const seanceLabel = s => s.seance ? `${s.seanceKind || 'séance'} ${s.seance}` : '';
-  const seanceShort = s => s.seance ? (s.seanceKind === 'semaine' ? `sem. ${s.seance}` : `S${s.seance}`) : '';
+  // « Séance 9 sur 17 · semaine 3 »
+  const seanceText = (s, c) => (s.seance ? `séance ${s.seance}${c && c.nTot ? ` sur ${c.nTot}` : ''}${s.week ? ` · semaine ${s.week}` : ''}` : '');
 
   // Le message du calendrier n'est pas toujours mis à jour par l'association : masqué si toutes ses dates sont passées
   const MONTH_NAMES = ['janvier', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre'];
@@ -512,21 +520,28 @@
   const hourOf = d => { const p = Object.fromEntries(fParts2.formatToParts(d).map(x => [x.type, x.value])); return +p.hour + +p.minute / 60; };
   const fParts2 = fmt({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
-  // Activités : une couleur chacune (peu nombreuses à l'écran grâce aux réglages)
+  // Activités : une couleur chacune, prise dans la charte d'Emmaüs Connect (livret d'accueil des bénévoles).
+  // c : couleur de l'activité ; ink : texte de cette couleur sur fond clair (lisible) ; on : texte sur fond plein.
   const ACTS = [
-    { k: 'permco', l: 'Perm co', keys: ['permco'], c: '#2563eb' },
-    { k: 'cours', l: 'Parcours', keys: ['cours'], c: '#7c3aed' },
-    { k: 'atelier', l: 'Ateliers', keys: ['atelier'], c: '#db2777' },
-    { k: 'formation', l: 'Formations', keys: ['formation'], c: '#059669' },
-    { k: 'accueil', l: 'Accueil & RDV', keys: ['accueil', 'rdv'], c: '#d97706' },
-    { k: 'recond', l: 'Reconditionnement', keys: ['recond'], c: '#92400e' },
-    { k: 'vie', l: 'Immersion & vie bénévole', keys: ['immersion', 'ambassadeur', 'collectif', 'autre'], c: '#64748b' },
+    { k: 'permco', l: 'Perm co', keys: ['permco'], c: '#213a8e' },
+    { k: 'cours', l: 'Parcours', keys: ['cours'], c: '#00acb0', ink: '#00777a' },
+    { k: 'atelier', l: 'Ateliers', keys: ['atelier'], c: '#fecc38', ink: '#8a6400', on: '#272350' },
+    { k: 'formation', l: 'Formations', keys: ['formation'], c: '#272350' },
+    { k: 'accueil', l: 'Accueil & RDV', keys: ['accueil', 'rdv'], c: '#e0663f', ink: '#b2461f' },
+    { k: 'recond', l: 'Reconditionnement', keys: ['recond'], c: '#4f8f3a' },
+    { k: 'vie', l: 'Immersion & vie bénévole', keys: ['immersion', 'ambassadeur', 'collectif', 'autre'], c: '#8d8bab', ink: '#5f5d80' },
   ];
+  const actVars = a => `--c:${a.c};--ci:${a.ink || a.c};--co:${a.on || '#fff'}`;
   const ACT_OF = Object.fromEntries(ACTS.flatMap(a => a.keys.map(k => [k, a])));
   const actOf = s => ACT_OF[s.format.key] || ACTS[ACTS.length - 1];
-  const SITE_OPTS = [{ k: 'victoires', l: 'Victoires (Paris 2e)' }, { k: 'villette', l: 'La Villette (Paris 19e)' }, { k: 'other', l: 'Autres lieux et visio' }];
+  const SITE_OPTS = [{ k: 'victoires', l: 'Victoires (Paris 2e)', short: 'Victoires' }, { k: 'villette', l: 'La Villette (Paris 19e)', short: 'La Villette' }, { k: 'other', l: 'Autres lieux et visio', short: 'Autres' }];
   const siteKey = s => (s.loc.group === 'victoires' || s.loc.group === 'villette' ? s.loc.group : 'other');
   const SITE_TAG = { victoires: 'V', villette: 'LV' };
+  // Plusieurs lieux suivis : la grille en montre un à la fois (sinon les colonnes se partagent entre centres
+  // et deviennent illisibles). Le sélecteur de lieu signale tes inscriptions dans les autres.
+  const viewSite = () => (state.prefs.sites.includes(state.prefs.viewSite) ? state.prefs.viewSite : state.prefs.sites[0]);
+  const inView = s => state.prefs.sites.length < 2 ? relevantSite(s) || isMine(s) : siteKey(s) === viewSite();
+  const relevantSite = s => state.prefs.sites.includes(siteKey(s));
 
   const isFuture = s => s.end > new Date();
   const isMine = s => state.mine.has(s.id);
@@ -534,132 +549,137 @@
   // Types de parcours suivis (réglages). null : tous, y compris ceux qui apparaîtront plus tard.
   const followsType = s => { const t = parcoursType(s); return !t || !state.prefs.ptypes || state.prefs.ptypes.includes(t.k); };
   // Ce qui t'intéresse : tes activités, tes lieux, tes types de parcours. Tes inscriptions sont toujours affichées.
-  const relevant = s => isMine(s) || (actOf(s).k !== 'formation' && state.prefs.acts.includes(actOf(s).k) && state.prefs.sites.includes(siteKey(s)) && followsType(s) && (s.open || state.prefs.showFull));
+  // Les créneaux sans place bénévole (doublons réservés aux salarié·es) ne concernent personne ici.
+  const relevant = s => isMine(s) || (s.volWanted > 0 && actOf(s).k !== 'formation' && state.prefs.acts.includes(actOf(s).k) && relevantSite(s) && followsType(s) && (s.open || state.prefs.showFull));
 
+  // Charte Emmaüs Connect : marine #272350 (texte, actions), turquoise #00acb0, jaune #fecc38, crème #ffefbe ;
+  // Barlow pour le texte, Fira Sans pour les titres (chargées par la web app, sinon police système).
   const CSS = `
-  :host{all:initial}
+  :host{all:initial;--ink:#272350;--ink2:#56557a;--mute:#7b7a99;--line:#ebeaf2;--soft:#f5f5f9;--teal:#00acb0;--teal-ink:#00777a;--yellow:#fecc38;--cream:#fff3cf;--blue:#213a8e;--red:#d9363e;
+    --font:Barlow,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--title:"Fira Sans",Barlow,system-ui,sans-serif}
   *{box-sizing:border-box}
   [hidden]{display:none !important}
-  .wrap,.modal,.toast{font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#0f172a;-webkit-font-smoothing:antialiased}
+  .wrap,.modal,.toast{font:500 15px/1.4 var(--font);color:var(--ink);-webkit-font-smoothing:antialiased}
   .wrap{position:fixed;inset:0;z-index:2147483000;background:#fff;display:flex;flex-direction:column}
-  button,select{font:inherit;color:inherit;border:1px solid #e2e8f0;background:#fff;border-radius:10px;padding:8px 12px;cursor:pointer}
+  button,select{font:inherit;color:inherit;border:1px solid var(--line);background:#fff;border-radius:10px;padding:8px 12px;cursor:pointer}
   button:disabled{opacity:.35;cursor:default}
-  a{color:#1d4ed8}
-  .muted{color:#64748b}
-  header.top{flex:none;padding:calc(8px + env(safe-area-inset-top)) 12px 6px;border-bottom:1px solid #eef2f7;background:#fff}
+  a{color:var(--teal-ink)}
+  b{font-weight:700}
+  .muted{color:var(--mute)}
+  header.top{flex:none;padding:calc(8px + env(safe-area-inset-top)) 12px 8px;border-bottom:1px solid var(--line);background:#fff}
   .bar{display:flex;align-items:center;gap:6px;max-width:980px;margin:0 auto}
-  .wk{font-weight:750;font-size:22px;white-space:nowrap;letter-spacing:-.02em;overflow:hidden;text-overflow:ellipsis;min-width:0}
-  .range{font-weight:600;font-size:14.5px;min-width:112px;text-align:center;white-space:nowrap}
-  .today-btn{flex:none;border:none;background:#f1f5f9;border-radius:999px;padding:7px 11px;font-size:13.5px}
-  .nav{flex:none;border:none;background:#f1f5f9;width:34px;height:34px;padding:0;border-radius:50%;font-size:20px;line-height:36px;text-align:center}
+  .wk{font:800 22px/1.2 var(--title);white-space:nowrap;letter-spacing:-.01em;overflow:hidden;text-overflow:ellipsis;min-width:0}
+  .range{font-weight:600;font-size:15px;min-width:112px;text-align:center;white-space:nowrap}
+  .today-btn{flex:none;border:none;background:var(--soft);border-radius:999px;padding:7px 11px;font-size:13.5px}
+  .nav{flex:none;border:none;background:var(--soft);width:34px;height:34px;padding:0;border-radius:50%;font-size:20px;line-height:36px;text-align:center}
   .spacer{flex:1}
-  .mine-btn{flex:none;border:none;background:#0f172a;color:#fff;border-radius:999px;padding:8px 13px;font-weight:600;font-size:14px;white-space:nowrap}
-  .gear{flex:none;border:none;background:#f1f5f9;width:36px;height:36px;padding:0;border-radius:50%;font-size:17px}
-  .legend{display:flex;gap:12px;overflow-x:auto;scrollbar-width:none;max-width:980px;margin:6px auto 0;font-size:12.5px;color:#334155}
-  .legend::-webkit-scrollbar{display:none}
-  .legend span{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
-  .legend i{width:10px;height:10px;border-radius:3px;display:inline-block}
+  .mine-btn{flex:none;border:none;background:var(--ink);color:#fff;border-radius:999px;padding:8px 13px;font-weight:600;font-size:14px;white-space:nowrap}
+  .gear{flex:none;border:none;background:var(--soft);width:36px;height:36px;padding:0;border-radius:50%;font-size:17px}
+  .segs{display:flex;gap:4px;max-width:980px;margin:8px auto 0;padding:3px;background:var(--soft);border-radius:12px}
+  .seg{flex:1;border:none;background:none;border-radius:9px;padding:7px 6px;font-size:14px;font-weight:600;color:var(--ink2);white-space:nowrap}
+  .seg.on{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(39,35,80,.16)}
+  .seg .me{color:var(--teal-ink);font-weight:800;margin-right:4px}
+  .seg .cnt{display:inline-block;min-width:18px;font-size:11.5px;font-weight:700;background:var(--teal);color:#fff;border-radius:999px;padding:0 5px;margin-left:3px}
   .summary{max-width:980px;margin:8px auto 2px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-  .pl-l{font-size:12px;color:#64748b;margin-right:2px}
-  .cap{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;font-size:13px;padding:4px 4px 4px 9px;border-radius:999px;background:color-mix(in srgb,var(--c,#0f172a) 9%,#fff);color:#0f172a;white-space:nowrap}
+  .pl-l{font-size:12.5px;color:var(--mute);margin-right:2px}
+  .cap{all:unset;box-sizing:border-box;display:inline-flex;align-items:center;gap:6px;font-size:13.5px;padding:4px 4px 4px 9px;border-radius:999px;background:color-mix(in srgb,var(--c,var(--ink)) 12%,#fff);color:var(--ink);white-space:nowrap}
   .cap i{width:8px;height:8px;border-radius:50%;background:var(--c)}
   .cap button{all:unset;cursor:pointer;font-weight:700;background:#fff;border-radius:999px;padding:2px 8px}
-  .cap button.alt{font-weight:600;outline:1.5px dashed color-mix(in srgb,var(--c) 60%,#fff);outline-offset:-1.5px}
-  .cap em{font-style:normal;font-size:10.5px;font-weight:700;background:#0f172a;color:#fff;border-radius:4px;padding:0 4px}
-  .cap .off{color:#64748b;padding:2px 6px 2px 0}
-  .cap.form{cursor:pointer;background:#ecfdf5;padding:6px 11px}
+  .cap button.alt{font-weight:600;outline:1.5px dashed var(--ci);outline-offset:-1.5px}
+  .cap em{font-style:normal;font-size:10.5px;font-weight:700;background:var(--ink);color:#fff;border-radius:4px;padding:0 4px}
+  .cap .off{color:var(--mute);padding:2px 6px 2px 0}
+  .cap .lbl{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:5px}
+  .cap.form{cursor:pointer;background:var(--cream);padding:6px 11px}
   main{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-x:none}
   .grid{max-width:980px;margin:0 auto;display:grid;padding:0 8px 24px 0}
-  .dhead{position:sticky;top:0;z-index:2;background:#fff;text-align:center;padding:6px 0 6px;font-size:12px;color:#64748b;border-bottom:1px solid #eef2f7}
-  .dhead b{display:block;font-size:17px;color:#0f172a;line-height:1.2}
-  .dhead.today b{background:#0f172a;color:#fff;border-radius:50%;width:30px;height:30px;line-height:30px;margin:0 auto}
+  .dhead{position:sticky;top:0;z-index:2;background:#fff;text-align:center;padding:6px 0;font-size:12.5px;color:var(--mute);border-bottom:1px solid var(--line)}
+  .dhead b{display:block;font:700 17px/1.2 var(--title);color:var(--ink)}
+  .dhead.today b{background:var(--ink);color:#fff;border-radius:50%;width:30px;height:30px;line-height:30px;margin:0 auto}
   .dhead.past{opacity:.45}
   .hours{position:relative}
-  .hours span{position:absolute;right:4px;font-size:10.5px;color:#94a3b8;transform:translateY(-50%)}
-  .col{position:relative;border-left:1px solid #f1f5f9}
-  .col.today{background:#f8fafc}
-  .hl{position:absolute;left:0;right:0;border-top:1px solid #f1f5f9}
-  .now{position:absolute;left:-1px;right:0;border-top:2px solid #ef4444;z-index:1}
-  .now::before{content:'';position:absolute;left:-4px;top:-5px;width:8px;height:8px;border-radius:50%;background:#ef4444}
-  .ev{all:unset;box-sizing:border-box;position:absolute;cursor:pointer;border-radius:7px;padding:3px 4px;overflow:hidden;font-size:11.5px;line-height:1.2;background:color-mix(in srgb,var(--c) 14%,#fff);border-left:3px solid var(--c);color:#0f172a}
+  .hours span{position:absolute;right:4px;font-size:11px;color:var(--mute);transform:translateY(-50%)}
+  .col{position:relative;border-left:1px solid var(--line)}
+  .col.today{background:#fffbef}
+  .hl{position:absolute;left:0;right:0;border-top:1px solid var(--soft)}
+  .now{position:absolute;left:-1px;right:0;border-top:2px solid var(--red);z-index:1}
+  .now::before{content:'';position:absolute;left:-4px;top:-5px;width:8px;height:8px;border-radius:50%;background:var(--red)}
+  .ev{all:unset;box-sizing:border-box;position:absolute;cursor:pointer;border-radius:7px;padding:3px 4px;overflow:hidden;font:500 12px/1.2 var(--font);background:color-mix(in srgb,var(--c) 16%,#fff);border-left:3px solid var(--c);color:var(--ink)}
   .ev b{display:block;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .ev .p{display:block;font-weight:700;color:var(--c);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-  .ev .t{display:block;color:#475569;white-space:nowrap;overflow:hidden}
-  .ev .pg{display:block;font-weight:700;font-size:11px;white-space:nowrap;color:var(--c)}
-  .ev.mine .pg{color:#fff}
-  .ev.full .pg{color:#94a3b8}
-  .ev.mine{background:var(--c);color:#fff;border-left-color:#0f172a}
-  .ev.mine .p,.ev.mine .t{color:#fff}
-  .ev.full{background:repeating-linear-gradient(135deg,#f8fafc 0 5px,#eef2f7 5px 10px);border-left-color:#cbd5e1;color:#94a3b8}
-  .ev.full .p{color:#94a3b8}
-  .ev.away{outline:1.5px dashed color-mix(in srgb,var(--c) 70%,#fff);outline-offset:-1.5px}
+  .ev .p{display:block;font-weight:700;color:var(--ci);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ev .t{display:block;color:var(--ink2);white-space:nowrap;overflow:hidden}
+  .ev .pg{display:block;font-weight:700;font-size:11.5px;white-space:nowrap;color:var(--ci)}
+  .ev.mine{background:var(--c);color:var(--co);border-left-color:var(--ink)}
+  .ev.mine .p,.ev.mine .t,.ev.mine .pg{color:var(--co)}
+  .ev.full{background:repeating-linear-gradient(135deg,#fafafc 0 5px,var(--soft) 5px 10px);border-left-color:#cfcede;color:var(--mute)}
+  .ev.full .p,.ev.full .pg{color:var(--mute)}
+  .ev.away{outline:1.5px dashed var(--ci);outline-offset:-1.5px}
   .ev.past{opacity:.4}
-  .ev .tag{position:absolute;top:2px;right:3px;font-size:9.5px;font-weight:700;background:#fff;color:#0f172a;border-radius:3px;padding:0 3px}
-  .ev.mine .tag{background:#0f172a;color:#fff}
-  .empty{max-width:520px;margin:28px auto;padding:0 16px;text-align:center;color:#475569}
+  .ev .tag{position:absolute;top:2px;right:3px;font-size:9.5px;font-weight:700;background:var(--ink);color:#fff;border-radius:3px;padding:0 3px}
+  .empty{max-width:520px;margin:28px auto;padding:0 16px;text-align:center;color:var(--ink2)}
   .empty button{margin-top:10px}
-  .modal{position:fixed;inset:0;z-index:2147483001;background:rgba(15,23,42,.38);display:flex;justify-content:center;align-items:flex-end}
-  .sheet{background:#fff;width:100%;max-width:640px;max-height:88%;overflow:auto;display:flex;flex-direction:column;border-radius:18px 18px 0 0;box-shadow:0 -10px 40px rgba(15,23,42,.18)}
+  .modal{position:fixed;inset:0;z-index:2147483001;background:rgba(39,35,80,.4);display:flex;justify-content:center;align-items:flex-end}
+  .sheet{background:#fff;width:100%;max-width:640px;max-height:88%;overflow:auto;display:flex;flex-direction:column;border-radius:18px 18px 0 0;box-shadow:0 -10px 40px rgba(39,35,80,.2)}
   .sheet.full{height:100%;max-height:100%;border-radius:0}
-  .grab{width:38px;height:5px;border-radius:3px;background:#cbd5e1;margin:8px auto 0;flex:none}
+  .grab{width:38px;height:5px;border-radius:3px;background:#d6d5e3;margin:8px auto 0;flex:none}
   .sheet .body{padding:8px 18px 16px;flex:1}
   .sheet.full .body{padding-top:calc(10px + env(safe-area-inset-top))}
-  .back{border:none;background:none;padding:6px 0;color:#1d4ed8;font-size:16px}
-  .kicker{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--c,#334155);text-transform:uppercase;letter-spacing:.04em;margin-top:6px}
+  .back{border:none;background:none;padding:6px 0;color:var(--teal-ink);font-size:16px;font-weight:600}
+  .kicker{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--ci,var(--ink2));text-transform:uppercase;letter-spacing:.05em;margin-top:6px}
   .kicker i{width:10px;height:10px;border-radius:3px;background:var(--c)}
-  .sheet h2{font-size:21px;line-height:1.25;margin:4px 0 2px;letter-spacing:-.01em}
-  .orig{font-size:12.5px;color:#64748b}
+  .sheet h2{font:800 23px/1.2 var(--title);margin:4px 0 2px;letter-spacing:-.01em}
+  .body > h2::after{content:'';display:block;width:44px;height:4px;border-radius:2px;background:#fde49a;margin-top:8px}
+  .orig{font-size:13px;color:var(--mute)}
   .kv{display:grid;grid-template-columns:22px 1fr;gap:10px 8px;margin:14px 0;font-size:15px}
   .kv .k{font-size:16px;line-height:1.35;text-align:center}
-  .kv small{color:#64748b}
-  .desc{white-space:pre-wrap;font-size:14.5px;background:#f8fafc;border-radius:12px;padding:12px;margin:8px 0}
-  .sheet h3{font-size:12.5px;letter-spacing:.05em;text-transform:uppercase;color:#475569;margin:18px 0 8px}
-  .note{background:#f1f5f9;border-radius:12px;padding:10px 12px;font-size:14px;margin:8px 0}
-  .note.warn{background:#fff7ed;color:#7c2d12}
+  .kv small{color:var(--mute)}
+  .desc{white-space:pre-wrap;font-size:14.5px;background:var(--soft);border-radius:12px;padding:12px;margin:8px 0}
+  .sheet h3{font:700 13px/1.3 var(--font);letter-spacing:.06em;text-transform:uppercase;color:var(--ink2);margin:20px 0 8px}
+  .note{background:var(--soft);border-radius:12px;padding:10px 12px;font-size:14px;margin:8px 0}
+  .note.warn{background:var(--cream);color:#6b4a00}
   .dates{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
-  .dchip{font-size:13.5px;padding:7px 11px;border-radius:9px;text-decoration:none;color:inherit;border:1px solid #e2e8f0;background:#fff;display:inline-block}
-  .pl{font-weight:700;color:#047857;white-space:nowrap;font-size:14px}
-  .pl.full{color:#94a3b8}.pl.mine{color:#0f172a}
+  .dchip{font-size:13.5px;padding:7px 11px;border-radius:9px;text-decoration:none;color:inherit;border:1px solid var(--line);background:#fff;display:inline-block}
+  .pl{font-weight:700;color:var(--teal-ink);white-space:nowrap;font-size:14px}
+  .pl.full{color:var(--mute)}.pl.mine{color:var(--ink)}
   .dchip .pl{margin-left:6px;font-size:13px}
-  .sess{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:8px;align-items:center;padding:10px 2px;border-bottom:1px solid #f1f5f9}
-  .sess input{width:20px;height:20px;margin:0;accent-color:#0f172a}
+  .sess{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:8px;align-items:center;padding:10px 2px;border-bottom:1px solid var(--line)}
+  .sess input,.opt input{width:20px;height:20px;margin:0;accent-color:var(--ink)}
   .sess.past{opacity:.45}
-  .sess .n{font-size:12.5px;color:#64748b}
-  .more{display:block;width:100%;margin:10px 0;padding:11px}
-  .actions{position:sticky;bottom:0;background:#fff;border-top:1px solid #eef2f7;padding:10px 18px calc(10px + env(safe-area-inset-bottom));display:flex;gap:8px}
-  .actions button{flex:1;padding:13px 10px;font-weight:600;white-space:nowrap;border-radius:12px}
-  .primary{background:#0f172a;color:#fff;border-color:#0f172a}
-  .danger{color:#b91c1c;border-color:#fecaca}
+  .sess .n,.crow .n,.tcard .n{font-size:13px;color:var(--mute)}
+  .more{display:block;width:100%;margin:10px 0;padding:11px;font-weight:600}
+  .actions{position:sticky;bottom:0;background:#fff;border-top:1px solid var(--line);padding:10px 18px calc(10px + env(safe-area-inset-bottom));display:flex;gap:8px}
+  .actions button{flex:1;padding:13px 10px;font-weight:700;white-space:nowrap;border-radius:12px}
+  .primary{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .danger{color:var(--red);border-color:#f3c4c7}
   .confirm{background:#fff;width:100%;max-width:520px;border-radius:18px 18px 0 0;padding:18px 18px calc(14px + env(safe-area-inset-bottom));max-height:80%;overflow:auto}
-  .confirm h2{margin:0 0 8px;font-size:19px}
+  .confirm h2{margin:0 0 8px;font:800 20px/1.25 var(--title)}
   .confirm ul{padding-left:18px;margin:8px 0 14px}
   .confirm .actions{position:static;border:none;padding:0}
-  .opt{display:flex;align-items:center;gap:10px;padding:11px 2px;border-bottom:1px solid #f1f5f9;font-size:15px}
-  .opt input{width:20px;height:20px;margin:0;accent-color:#0f172a}
+  .opt{display:flex;align-items:center;gap:10px;padding:11px 2px;border-bottom:1px solid var(--line);font-size:15px}
   .opt i{width:12px;height:12px;border-radius:3px}
-  .card{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:14px;margin-bottom:10px}
-  .card h4{margin:0 0 4px;font-size:17px}
-  .card .line{font-size:14px;color:#334155;margin-top:3px}
-  h3.day{font-size:15px;margin:18px 2px 6px}
-  .cap .lbl{all:unset;cursor:pointer;display:inline-flex;align-items:center;gap:5px}
-  .new{font-size:10.5px;font-weight:700;letter-spacing:.02em;background:#7c3aed;color:#fff;border-radius:999px;padding:1px 7px}
-  .intro{margin:2px 0 4px;font-size:14px}
-  .linkbtn{all:unset;cursor:pointer;color:#1d4ed8;text-decoration:underline}
-  .ptype{border-top:1px solid #eef2f7;margin-top:16px;padding-top:2px}
-  .ptype h3{font-size:17px;letter-spacing:-.01em;text-transform:none;color:#0f172a;margin:12px 0 0}
-  .pitch{font-size:13.5px;color:#64748b;margin-bottom:4px}
-  .crow{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;width:100%;padding:10px 2px;border-bottom:1px solid #f1f5f9;font-size:15px}
-  .crow .n{font-size:12.5px;color:#64748b}
-  .prog{margin:8px 0 2px}
-  .prog summary{cursor:pointer;font-size:14px;color:#1d4ed8;padding:4px 0}
-  .later .prog summary{color:#0f172a}
-  .mods{margin:6px 0 6px;padding-left:20px;font-size:14px;line-height:1.5}
-  .ress{font-size:13.5px}
-  .opt.sub{padding-left:30px;font-size:14px}
-  .toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#0f172a;color:#fff;padding:10px 14px;border-radius:10px;font-size:14px;z-index:2147483003;max-width:90vw}
+  .opt.sub{padding-left:30px;font-size:14.5px}
+  .card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:10px}
+  .card h4{margin:0 0 4px;font:700 17px/1.25 var(--title)}
+  .card .line{font-size:14px;color:var(--ink2);margin-top:3px}
+  h3.day{font:700 15px/1.3 var(--title);margin:18px 2px 6px}
+  .new{font-size:11px;font-weight:700;letter-spacing:.02em;background:var(--yellow);color:var(--ink);border-radius:999px;padding:1px 7px}
+  .intro{margin:6px 0 10px;font-size:14.5px}
+  .linkbtn{all:unset;cursor:pointer;color:var(--teal-ink);text-decoration:underline}
+  .tcard{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;width:100%;padding:13px 14px;margin-bottom:8px;border:1px solid var(--line);border-left:4px solid var(--teal);border-radius:12px;font-size:15px}
+  .tcard b{font:700 17px/1.3 var(--title)}
+  .tcard .sum{font-size:13.5px;font-weight:600;color:var(--teal-ink)}
+  .tcard.later{border-left-color:#d6d5e3}
+  .tcard.nofree .sum{color:var(--mute)}
+  .tcard.later .sum{font-weight:500}
+  .chev{font-size:22px;color:var(--mute)}
+  .crow{all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;width:100%;padding:10px 2px;border-bottom:1px solid var(--line);font-size:15px}
+  .bar-prog{display:block;height:6px;border-radius:3px;background:var(--soft);margin:8px 0 3px;overflow:hidden}
+  .bar-prog i{display:block;height:100%;background:var(--teal);border-radius:3px}
+  .mods{margin:6px 0;padding-left:20px;font-size:14.5px;line-height:1.5}
+  .ress{font-size:14px}
+  .toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 14px;border-radius:10px;font-size:14px;z-index:2147483003;max-width:90vw}
   .busy{opacity:.55;pointer-events:none}
-  .sync{font-size:11.5px;color:#94a3b8;white-space:nowrap}
-  @media (max-width:359px){ .wk{font-size:18px} .mine-btn{padding:7px 10px;font-size:13px} }
+  .sync{font-size:12px;color:var(--mute);white-space:nowrap}
+  @media (max-width:359px){ .wk{font-size:18px} .mine-btn{padding:7px 10px;font-size:13px} .seg{font-size:13px} }
   @media (min-width:${MOBILE}px){ .sheet{border-radius:18px;margin-bottom:24px} .sheet.full{height:calc(100% - 48px);border-radius:18px} }
   `;
 
@@ -716,11 +736,11 @@
   function moveWeek(n) { state.cursor = addDays(weekStart(), 7 * n); render(); }
   function weekShifts(from) {
     const to = addDays(from, 7);
-    return (state.shifts || []).filter(s => s.start >= addDays(from, 0) - 12 * 3600e3 && s.start < to - 12 * 3600e3 && relevant(s));
+    return (state.shifts || []).filter(s => s.start >= addDays(from, 0) - 12 * 3600e3 && s.start < to - 12 * 3600e3 && relevant(s) && inView(s));
   }
   // la semaine qui contient la prochaine chose intéressante, pour ne jamais ouvrir sur du vide
   function nextUsefulWeek() {
-    const n = (state.shifts || []).find(s => isFuture(s) && relevant(s) && (isMine(s) || canTake(s)));
+    const n = (state.shifts || []).find(s => isFuture(s) && relevant(s) && inView(s) && (isMine(s) || canTake(s)));
     return n ? mondayOf(n.start) : null;
   }
 
@@ -750,7 +770,6 @@
   function evProgress(s) {
     if (s.format.key !== 'cours' || !s.seance) return '';
     const c = state.coh && state.coh.get(s.jobId);
-    if (s.seanceKind === 'semaine') return `sem. ${s.seance}`;
     return c && c.nTot ? `${s.seance}/${c.nTot}` : `séance ${s.seance}`;
   }
 
@@ -778,13 +797,14 @@
         const s = it.s, mine = isMine(s), a = actOf(s);
         const top = (it.a - h0) * pph + 1, h = Math.max(20, (it.b - it.a) * pph - 3);
         const w = 100 / it.lanes, narrow = it.lanes > 1 && isCompact();
-        const cls = ['ev', mine ? 'mine' : '', !mine && !s.open ? 'full' : '', siteKey(s) !== 'victoires' && p.sites.length > 1 ? 'away' : '', s.end < now ? 'past' : ''].join(' ');
-        const tag = p.sites.length > 1 && siteKey(s) !== 'victoires' ? `<span class="tag">${esc(SITE_TAG[siteKey(s)] || s.loc.short.slice(0, 3))}</span>` : '';
+        const away = siteKey(s) !== viewSite(); // une de tes inscriptions dans un autre lieu
+        const cls = ['ev', mine ? 'mine' : '', !mine && !s.open ? 'full' : '', away ? 'away' : '', s.end < now ? 'past' : ''].join(' ');
+        const tag = away ? `<span class="tag">${esc(placeTag(s))}</span>` : '';
         const places = mine ? '✓' : s.open ? `${s.volLeft} pl.` : 'complet';
         const inner = narrow
           ? `${evProgress(s) ? `<span class="pg">${esc(evProgress(s).replace('séance ', 'S'))}</span>` : ''}<span class="p">${esc(mine ? '✓' : s.open ? s.volLeft : '–')}</span>${h > 44 ? `<span class="t">${fTime.format(s.start)}</span>` : ''}`
           : `<b>${esc(evLabel(s))}</b>${evProgress(s) ? `<span class="pg">${esc(evProgress(s))}</span>` : ''}${h > 34 ? `<span class="t">${fTime.format(s.start)}</span> ` : ''}<span class="p">${esc(places)}</span>`;
-        return `<button class="${cls}" style="--c:${a.c};top:${top}px;height:${h}px;left:calc(${it.lane * w}% + 2px);width:calc(${w}% - 4px)" data-a="detail" data-v="${esc(s.id)}" aria-label="${esc(`${evLabel(s)}, ${cap(fDay.format(s.start))} ${fTime.format(s.start)}, ${s.loc.short}, ${placesText(s, mine)}`)}">${tag}${inner}</button>`;
+        return `<button class="${cls}" style="${actVars(a)};top:${top}px;height:${h}px;left:calc(${it.lane * w}% + 2px);width:calc(${w}% - 4px)" data-a="detail" data-v="${esc(s.id)}" aria-label="${esc(`${evLabel(s)}, ${cap(fDay.format(s.start))} ${fTime.format(s.start)}, ${s.loc.short}, ${placesText(s, mine)}`)}">${tag}${inner}</button>`;
       }).join('');
       const lines = Array.from({ length: h1 - h0 }, (_, i) => `<div class="hl" style="top:${i * pph}px"></div>`).join('');
       const nowLine = k === todayK && hourOf(now) > h0 && hourOf(now) < h1 ? `<div class="now" style="top:${(hourOf(now) - h0) * pph}px"></div>` : '';
@@ -806,8 +826,8 @@
   function nextPills() {
     const p = state.prefs, all = state.shifts || [];
     const pills = ACTS.filter(a => a.k !== 'formation' && p.acts.includes(a.k)).map(a => {
-      const mine = all.find(s => actOf(s) === a && p.sites.includes(siteKey(s)) && canTake(s));
-      const alt = all.find(s => actOf(s) === a && !p.sites.includes(siteKey(s)) && canTake(s));
+      const mine = all.find(s => actOf(s) === a && siteKey(s) === viewSite() && followsType(s) && canTake(s));
+      const alt = all.find(s => actOf(s) === a && siteKey(s) !== viewSite() && followsType(s) && canTake(s));
       const main = mine ? `<button data-a="gonext" data-v="${esc(mine.id)}">${esc(shortDate(mine.start))}</button>` : '<span class="off">complet</span>';
       const other = alt && (!mine || alt.start < mine.start) ? `<button class="alt" data-a="gonext" data-v="${esc(alt.id)}" title="Plus tôt à ${esc(alt.loc.label)}"><em>${esc(placeTag(alt))}</em> ${esc(shortDate(alt.start))}</button>` : '';
       // « Parcours » mène au catalogue par type, et signale les sessions nouvellement programmées
@@ -815,10 +835,25 @@
       const label = a.k === 'cours'
         ? `<button class="lbl" data-a="ppage">${esc(a.l)}${fresh ? ` <span class="new">${esc(plural(fresh, 'nouveau', 'nouveaux'))}</span>` : ''} ›</button>`
         : esc(a.l);
-      return `<span class="cap" style="--c:${a.c}"><i></i>${label}${main}${other}</span>`;
+      return `<span class="cap" style="${actVars(a)}"><i></i>${label}${main}${other}</span>`;
     });
     pills.push(`<button class="cap form" data-a="formpage">🎓 Formations ›</button>`);
     return `<span class="pl-l">Prochaine place</span>${pills.join('')}`;
+  }
+
+  // Sélecteur de lieu (si plusieurs suivis), avec le nombre de créneaux où tu peux t'inscrire cette semaine
+  function siteSwitch(from) {
+    const p = state.prefs;
+    if (p.sites.length < 2) return '';
+    const to = addDays(from, 7);
+    const opts = SITE_OPTS.filter(o => p.sites.includes(o.k)).map(o => {
+      const week = state.shifts.filter(s => siteKey(s) === o.k && s.start >= from && s.start < to);
+      const n = week.filter(s => relevant(s) && canTake(s)).length, mine = week.some(isMine);
+      const on = o.k === viewSite();
+      const title = `${o.l} : ${plural(n, 'créneau libre', 'créneaux libres')} cette semaine${mine ? ', et tu y es inscrit·e' : ''}`;
+      return `<button class="seg ${on ? 'on' : ''}" data-a="viewsite" data-v="${o.k}" aria-pressed="${on}" aria-label="${esc(title)}">${mine ? '<span class="me">✓</span>' : ''}${esc(o.short)}${n ? ` <span class="cnt">${n}</span>` : ''}</button>`;
+    });
+    return `<div class="segs" role="group" aria-label="Lieu affiché">${opts.join('')}</div>`;
   }
 
   function render() {
@@ -852,7 +887,7 @@
           <span class="spacer"></span>
           ${state.updatedAt && thisWeek ? `<span class="sync">${state.syncing ? 'mise à jour…' : 'à jour à ' + fTime.format(state.updatedAt)}</span>` : ''}
         </div>
-        ${state.prefs.sites.length > 1 ? '<div class="legend"><span class="muted">Pointillés : hors Victoires · hachuré : complet</span></div>' : ''}
+        ${siteSwitch(w.from)}
         <div class="summary">${nextPills()}</div>
         ${state.charteOk === false ? '<div class="note warn" style="max-width:980px;margin:6px auto 0">Le site indique que la charte des bénévoles actualisée n’est pas approuvée : il refusera les inscriptions. <button data-a="close">Ouvrir le site</button></div>' : ''}
       </header>
@@ -895,10 +930,11 @@
       const fut = list.filter(isFuture);
       if (!fut.length || !list.some(x => x.volWanted > 0)) return; // terminé, ou réservé aux salarié·es
       const txt = [s0.jobDesc, s0.shiftDesc].join(' ');
-      const nTot = +((/(\d+)\s*s[ée]ances/i.exec(txt) || [])[1]) || 0;
+      const weekly = list.some(x => x.week);
+      // parcours à la semaine : le planning va jusqu'au bout, la dernière séance donne le total
+      const nTot = weekly ? Math.max(...list.map(x => x.seance || 0)) : +((/(\d+)\s*s[ée]ances/i.exec(txt) || [])[1]) || 0;
       const nums = fut.map(x => +x.seance).filter(Boolean);
       const minN = nums.length ? Math.min(...nums) : 0;
-      const weekly = s0.seanceKind === 'semaine';
       const dd = parseDescDates(txt);
       const started = minN > 1 || list[0].start < new Date();
       const start = minN === 1 && !started ? fut[0].start : (dd[0] || null);
@@ -907,8 +943,7 @@
       const days = [...new Set(fut.map(x => (x.start.getDay() + 6) % 7))].sort().map(i => fWeekdayShort.format(addDays(mondayOf(new Date()), i)));
       const t0 = fut[0];
       let status;
-      if (weekly) status = { cls: 'now', text: `En cours · semaine ${minN || '?'}` };
-      else if (started && minN > 1) status = { cls: 'now', text: `En cours · séance ${minN}${nTot ? ` sur ${nTot}` : ''} à venir` };
+      if (started && minN > 1) status = { cls: 'now', text: `En cours · séance ${minN}${nTot ? ` sur ${nTot}` : ''} à venir` };
       else status = { cls: 'soon', text: `Commence ${fDayShort.format(fut[0].start)}` };
       out.push({
         jobId, list, fut, s0, nTot, minN, weekly, start, end, status,
@@ -1006,7 +1041,7 @@
           <span class="k">🗓</span><span><b>${esc(cap(fLong.format(s.start)))}</b><br>${fTime.format(s.start)}–${fTime.format(s.end)} · arrive vers ${esc(arr.text)}</span>
           <span class="k">📍</span><span><b>${esc(s.loc.label)}</b>${s.loc.addr ? `<br><a href="${mapsUrl(s)}" target="_blank" rel="noopener">${esc(s.loc.addr)}</a>` : ''}${s.loc.link ? `<br><a href="${esc(s.loc.link)}" target="_blank" rel="noopener">Lien visio</a>` : ''}</span>
           <span class="k">👥</span><span>${mine ? '<b>✓ Tu es inscrit·e</b><br>' : ''}${esc(vol)}${s.names.length ? `<br><small>Avec ${esc(s.names.join(', '))}</small>` : ''}</span>
-          ${c ? `<span class="k">#</span><span>${esc(c.title)} · ${s.seanceKind === 'semaine' ? 'semaine' : 'séance'} ${esc(s.seance)}${c.nTot && s.seanceKind !== 'semaine' ? ` sur ${c.nTot}` : ''}</span>` : ''}
+          ${c ? `<span class="k">#</span><span>${esc(c.title)} · ${esc(seanceText(s, c))}</span>` : ''}
         </div>
         ${c ? `<button class="more" data-a="job" data-v="${esc(s.jobId)}">Tout le parcours : contenu et ${plural(c.fut.length, 'séance')} à venir →</button>` : ''}
         ${prereq}
@@ -1023,7 +1058,7 @@
     const rows = c.list.map(x => {
       const mine = isMine(x), past = x.end < now, can = canTake(x);
       const box = can ? `<input type="checkbox" data-a="sel" data-v="${esc(x.id)}" ${sel.has(x.id) ? 'checked' : ''} aria-label="Choisir ${esc(fDayShort.format(x.start))}">` : `<span>${mine ? '✓' : ''}</span>`;
-      return `<label class="sess ${past ? 'past' : ''}">${box}<span><b>${esc(cap(fDayShort.format(x.start)))}</b> ${fTime.format(x.start)}–${fTime.format(x.end)}<br><span class="n">${esc(cap(seanceLabel(x)))}${c.nTot && x.seanceKind !== 'semaine' && x.seance ? ` sur ${c.nTot}` : ''}</span></span>${plHtml(x)}</label>`;
+      return `<label class="sess ${past ? 'past' : ''}">${box}<span><b>${esc(cap(fDayShort.format(x.start)))}</b> ${fTime.format(x.start)}–${fTime.format(x.end)}<br><span class="n">${esc(cap(seanceText(x, c)))}</span></span>${plHtml(x)}</label>`;
     }).join('');
     const nSel = [...sel].filter(id => c.list.some(x => x.id === id)).length;
     return `<div class="body">
@@ -1032,8 +1067,8 @@
         <h2>${esc(c.title)}</h2>
         <div class="kv">
           <span class="k">📍</span><span><b>${esc(c.place)}</b>${c.s0.loc.addr ? `<br><a href="${mapsUrl(c.s0)}" target="_blank" rel="noopener">${esc(c.s0.loc.addr)}</a>` : ''}</span>
-          <span class="k">🗓</span><span>${esc(periodText(c))}<br>${esc(c.rhythm)}</span>
-          <span class="k">👥</span><span>Même groupe de personnes à chaque séance.${c.weekly ? ' Le numéro indique la semaine : le parcours a lieu plusieurs jours par semaine.' : ''}</span>
+          <span class="k">🗓</span><span>${esc(periodText(c))}<br>${esc(c.rhythm)}${progressBar(c)}</span>
+          <span class="k">👥</span><span>Même groupe de personnes à chaque séance.</span>
         </div>
         ${c.type ? `<h3>Au programme</h3>${programme(c.type)}` : ''}
         ${desc ? `<h3>Infos de l’équipe</h3><div class="desc">${esc(desc)}</div>` : ''}
@@ -1044,37 +1079,47 @@
       <div class="actions"><button class="primary" data-a="registerSel" ${nSel ? '' : 'disabled'}>${nSel ? `M’inscrire à ${plural(nSel, 'séance')}` : 'Coche les séances qui te conviennent'}</button></div>`;
   }
 
+  // Avancement d'une session : séances passées sur le total
+  function progressBar(c) {
+    if (!c.nTot || !c.minN) return '';
+    const done = Math.min(c.nTot, c.minN - 1);
+    return `<span class="bar-prog" role="img" aria-label="${done} séances faites sur ${c.nTot}"><i style="width:${(100 * done / c.nTot).toFixed(1)}%"></i></span><small>${plural(done, 'séance faite', 'séances faites')} sur ${c.nTot}</small>`;
+  }
   const programme = t => `<ul class="mods">${t.mods.map(m => `<li>${esc(m)}</li>`).join('')}</ul><a class="ress" href="${RESSOURCERIE + t.page}" target="_blank" rel="noopener">Fiches détaillées dans la Ressourcerie ↗</a>`;
 
-  // Catalogue par type : ce que le parcours apprend, puis ses sessions programmées (un tap ouvre la session).
+  // Parcours en deux temps : d'abord les types (une ligne chacun, de quoi choisir), puis un type :
+  // ses sessions au planning et son programme. Plus besoin de tout faire défiler.
+  const sessionsOf = t => [...state.coh.values()].filter(c => c.type === t).sort((a, b) => a.fut[0].start - b.fut[0].start);
   function parcoursPage() {
-    const all = [...state.coh.values()];
     const fresh = state.freshCohorts || new Set();
-    const planned = PARCOURS_TYPES.map(t => ({ t, list: all.filter(c => c.type === t).sort((a, b) => a.fut[0].start - b.fut[0].start) }));
-    const row = c => `<button class="crow" data-a="job" data-v="${esc(c.jobId)}">
-        <span>${c.ref ? `<b>${esc(c.ref)}</b> · ` : ''}${esc(c.place)}${fresh.has(c.jobId) ? ' <span class="new">nouveau</span>' : ''}<br><span class="n">${esc(periodText(c))} · ${esc(c.rhythm)}</span></span>
-        <span class="pl ${c.mineCount ? 'mine' : c.open ? '' : 'full'}">${c.mineCount ? '✓ inscrit·e' : c.open ? esc(plural(c.open, 'séance libre', 'séances libres')) : 'complet'}</span>
-      </button>`;
-    let html = '';
-    for (const { t, list } of planned.filter(x => x.list.length)) {
-      html += `<section class="ptype">
-          <h3>${esc(t.name)}</h3>
-          <div class="pitch">${esc(t.pitch)}</div>
-          ${list.map(row).join('')}
-          <details class="prog"><summary>Au programme</summary>${programme(t)}</details>
-        </section>`;
-    }
-    const later = planned.filter(x => !x.list.length);
-    if (later.length) {
-      html += `<section class="ptype later"><h3>Pas encore programmés</h3>
-          ${later.map(({ t }) => `<details class="prog"><summary><b>${esc(t.name)}</b> · ${esc(t.pitch)}</summary>${programme(t)}</details>`).join('')}
-        </section>`;
-    }
-    const other = all.filter(c => !c.type);
-    if (other.length) html += `<section class="ptype"><h3>Autres parcours</h3>${other.map(row).join('')}</section>`;
+    const card = t => {
+      const list = sessionsOf(t), open = list.filter(c => c.open);
+      const nNew = list.filter(c => fresh.has(c.jobId)).length;
+      const sum = !list.length ? 'Pas encore au planning'
+        : open.length ? `${plural(list.length, 'session')} · prochaine place ${shortDate(open[0].fut.find(canTake).start)}`
+          : `${plural(list.length, 'session')} · complet`;
+      return `<button class="tcard ${list.length ? '' : 'later'} ${open.length ? '' : 'nofree'}" data-a="typepage" data-v="${t.k}">
+          <span><b>${esc(t.name)}</b>${nNew ? ` <span class="new">${esc(plural(nNew, 'nouvelle', 'nouvelles'))}</span>` : ''}<br><span class="n">${esc(t.pitch)}</span><br><span class="sum">${esc(sum)}</span></span>
+          <span class="chev">›</span>
+        </button>`;
+    };
+    const other = [...state.coh.values()].filter(c => !c.type);
     return `<div class="body"><button class="back" data-a="closedetail">‹ Calendrier</button><h2>Parcours</h2>
       <p class="muted intro">Les parcours de la Ressourcerie et leurs sessions au planning. Choisis ceux que tu suis dans <button class="linkbtn" data-a="settings">les réglages</button>.</p>
-      ${html}</div>`;
+      ${PARCOURS_TYPES.map(card).join('')}
+      ${other.length ? `<h3>Autres parcours</h3>${other.map(cohortRow).join('')}` : ''}</div>`;
+  }
+  const cohortRow = c => `<button class="crow" data-a="job" data-v="${esc(c.jobId)}">
+      <span>${c.ref ? `<b>${esc(c.ref)}</b> · ` : ''}${esc(c.place)}${(state.freshCohorts || new Set()).has(c.jobId) ? ' <span class="new">nouveau</span>' : ''}<br><span class="n">${esc(periodText(c))} · ${esc(c.rhythm)}</span></span>
+      <span class="pl ${c.mineCount ? 'mine' : c.open ? '' : 'full'}">${c.mineCount ? '✓ inscrit·e' : c.open ? esc(plural(c.open, 'séance libre', 'séances libres')) : 'complet'}</span>
+    </button>`;
+  function typePage(t) {
+    const list = sessionsOf(t);
+    return `<div class="body"><button class="back" data-a="closedetail">‹ Parcours</button>
+      <h2>${esc(t.name)}</h2><div class="orig">${esc(t.pitch)}</div>
+      <h3>Sessions au planning</h3>
+      ${list.length ? list.map(cohortRow).join('') : '<p class="muted">Aucune session pour l’instant. Elle apparaîtra ici, signalée « nouveau », dès sa publication.</p>'}
+      <h3>Au programme</h3>${programme(t)}</div>`;
   }
 
   function minePage() {
@@ -1154,6 +1199,7 @@
     if (d && d.kind === 'settings') sheet = settingsSheet();
     if (d && d.kind === 'formations') { sheet = formationsPage(); full = true; }
     if (d && d.kind === 'parcours') { sheet = parcoursPage(); full = true; }
+    if (d && d.kind === 'ptype') { const pt = PARCOURS_TYPES.find(x => x.k === d.id); if (pt) { sheet = typePage(pt); full = true; } }
     const oldSheet = slot.querySelector('.sheet');
     const keep = oldSheet && state.lastDetail === JSON.stringify(d) ? oldSheet.scrollTop : 0;
     state.lastDetail = JSON.stringify(d);
@@ -1238,7 +1284,8 @@
       case 'nextweek': moveWeek(1); return;
       case 'thisweek': state.cursor = startOfDay(new Date()); render(); return;
       case 'goweek': state.cursor = startOfDay(new Date(+v)); render(); return;
-      case 'gonext': { const s = state.shifts.find(x => x.id === v); if (s) { state.cursor = mondayOf(s.start); render(); openDetail({ kind: 'shift', id: v }); } return; }
+      case 'gonext': { const s = state.shifts.find(x => x.id === v); if (s) { if (p.sites.includes(siteKey(s))) { p.viewSite = siteKey(s); savePrefs(); } state.cursor = mondayOf(s.start); render(); openDetail({ kind: 'shift', id: v }); } return; }
+      case 'viewsite': p.viewSite = v; savePrefs(); render(); return;
       case 'minepage': state.confirm = null; state.stack = []; state.detail = { kind: 'mine' }; renderModal(); return;
       case 'formpage': state.stack = []; state.detail = { kind: 'formations' }; renderModal(); return;
       case 'ppage': state.freshCohorts = new Set(newCohortIds()); rememberCohorts(); state.stack = []; state.detail = { kind: 'parcours' }; render(); renderModal(); return;
@@ -1246,6 +1293,7 @@
       case 'bannerClose': p.dismissedMsg = v; savePrefs(); renderModal(); return;
       case 'detail': openDetail({ kind: 'shift', id: v }); return;
       case 'job': openDetail({ kind: 'job', id: v }); return;
+      case 'typepage': openDetail({ kind: 'ptype', id: v }); return;
       case 'closedetail': closeDetail(); return;
       case 'selall': { const c = cohorts().find(x => x.jobId === v); if (c) c.fut.filter(canTake).forEach(x => state.sel.add(x.id)); renderModal(); return; }
       case 'register': askRegister([v]); return;
@@ -1349,7 +1397,7 @@
     if (!fab) {
       fab = document.createElement('button');
       fab.id = 'ecv-fab';
-      fab.style.cssText = 'position:fixed;right:18px;bottom:calc(18px + env(safe-area-inset-bottom));z-index:2147483003;font:600 14px system-ui,sans-serif;background:#111827;color:#fff;border:none;border-radius:999px;padding:11px 16px;box-shadow:0 6px 20px rgba(0,0,0,.25);cursor:pointer';
+      fab.style.cssText = 'position:fixed;right:18px;bottom:calc(18px + env(safe-area-inset-bottom));z-index:2147483003;font:600 14px system-ui,sans-serif;background:#272350;color:#fff;border:none;border-radius:999px;padding:11px 16px;box-shadow:0 6px 20px rgba(0,0,0,.25);cursor:pointer';
       fab.addEventListener('click', () => {
         if (isOpen()) { closeView(); return; }
         // ferme la fenêtre « Inscription » du site si elle est ouverte, puis revient à la vue

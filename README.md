@@ -2,10 +2,13 @@
 
 Vue bénévole d'Emmaüs Connect, en web app (iPhone) ou en userscript (Mac) : **ta semaine en grille horaire**,
 comme un agenda, avec seulement tes activités et tes lieux (réglés une fois). Pour chaque activité, l'en-tête dit
-quand est la prochaine place libre. Un tap sur un créneau : détails et inscription.
-La page « Parcours » range les sessions par type de parcours (Initiation, Smartphone, Employabilité…), avec le
-programme d'après la Ressourcerie d'Emmaüs Connect, et signale les sessions nouvellement programmées ; les types
-suivis se choisissent dans les réglages. La page « Formations » liste les formations
+quand est la prochaine place libre. Si tu suis plusieurs lieux, un sélecteur affiche un centre à la fois.
+Un tap sur un créneau : détails et inscription. Les parcours affichent leur avancement (« séance 9 sur 16 »,
+y compris pour le 50h dont le planning ne numérote que les semaines).
+La page « Parcours » liste les types de parcours (Initiation, Smartphone, Employabilité…) ; chacun ouvre ses
+sessions au planning et son programme d'après la Ressourcerie d'Emmaüs Connect. Les sessions nouvellement
+programmées sont signalées ; les types suivis se choisissent dans les réglages. Couleurs et polices suivent la
+charte d'Emmaüs Connect. La page « Formations » liste les formations
 avec leur première date libre. Une page « Mes créneaux » rassemble tes inscriptions, avec l'ajout à ton agenda. L'app s'ouvre instantanément sur
 la dernière version connue, puis se met à jour.
 
