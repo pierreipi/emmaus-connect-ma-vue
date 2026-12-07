@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Emmaüs Connect – Ma vue calendrier
 // @namespace    perso.emmaus-connect
-// @version      5.1.0
+// @version      5.2.0
 // @description  Ton calendrier de bénévole Emmaüs Connect en vue semaine : tes activités, tes lieux, tes créneaux, inscription en un geste.
 // @match        https://site.emmaus-connect.org/benevolat/s/*
 // @icon         https://raw.githubusercontent.com/pierreipi/emmaus-connect-ma-vue/main/webapp/public/icon.svg
@@ -64,7 +64,7 @@
   };
 
   // ---------------------------------------------------------------- préférences
-  function defaults() { return { loc: '', onlyOpen: true, dismissedMsg: '', acts: ['permco', 'cours', 'atelier'], sites: ['victoires'], showFull: true }; }
+  function defaults() { return { loc: '', onlyOpen: true, dismissedMsg: '', acts: ['permco', 'cours', 'atelier'], sites: ['victoires'], showFull: true, ptypes: null, knownJobs: null }; }
   function loadPrefs() {
     try { return Object.assign(defaults(), JSON.parse(localStorage.getItem(PREFS_KEY) || '{}')); }
     catch (e) { return defaults(); }
@@ -486,7 +486,26 @@
   const isMine = s => state.mine.has(s.id);
   const canTake = s => s.open && s.start > new Date() && !isMine(s);
   // Ce qui t'intéresse : tes activités, tes lieux, avec de la place. Tes inscriptions sont toujours affichées.
-  const relevant = s => isMine(s) || (actOf(s).k !== 'formation' && state.prefs.acts.includes(actOf(s).k) && state.prefs.sites.includes(siteKey(s)) && (s.open || state.prefs.showFull));
+  // Catalogue des parcours, d'après la Ressourcerie publique d'Emmaüs Connect (titres des modules)
+  const RESS = 'https://ressourcerie.emmaus-connect.org/';
+  const CATALOG = [
+    { k: 'initiation', l: 'Parcours d’initiation', sub: 'Premiers pas sur l’ordinateur', match: /initiation\s+pc|initiation\s+ordi|parcours d.initiation(?!.*(smartphone|tablette))/, url: 'Parcours-d-initiation-2ff9b8a6396380b79f58ee8a3a50f29e',
+      mods: ['Découvrir l’ordinateur et la souris', 'Utiliser le clavier (initiation, approfondissement)', 'Se repérer sur le bureau Windows ou Linux', 'Naviguer sur Internet', 'Faire une recherche sur Internet', 'Découvrir sa boîte mail', 'Surfer sur internet en sécurité'] },
+    { k: 'smartphone', l: 'Parcours Smartphone-Tablette', sub: 'Prendre en main son smartphone', match: /smartphone|tablette/, url: 'Parcours-Smartphone-Tablette-3669b8a639638004aa75cd346f7f4f3a',
+      mods: ['Prendre en main son smartphone', 'Les applis sur smartphone', 'Paramétrer et ranger ses équipements', 'Surfer sur internet en sécurité', 'Gérer sa boîte mail et ses documents', 'Utiliser WhatsApp', 'Scanner un document', 'Gérer son compte Google'] },
+    { k: 'autonomie', l: 'Parcours vers l’autonomie', sub: 'Débutant → intermédiaire → avancé', match: /autonomie/, url: 'Parcours-vers-l-autonomie-2ff9b8a63963802bb404c5742e9110bb',
+      mods: ['Débutant : ordinateur, souris, clavier, bureau', 'Intermédiaire : internet, mails, fichiers et dossiers, envoi de documents', 'Avancé : traitement de texte, clé USB, formulaires, sécurité'] },
+    { k: 'employabilite', l: 'Parcours Employabilité', sub: 'Le numérique pour l’emploi (50 h)', match: /employabilit|\b50 ?h\b/, url: 'Parcours-Employabilit-2ff9b8a639638072a345e9901e6e32e4',
+      mods: ['Modules à la carte selon le niveau du groupe (débutant à avancé)', 'Utiliser l’IA pour sa recherche d’emploi', 'Tableurs (Google Sheets, LibreOffice Calc), traitement de texte, formulaires', 'Accès aux droits : CAF, impôts ; santé : Ameli, Doctolib'] },
+    { k: 'certification', l: 'Parcours vers la certification', sub: 'Préparer une certification numérique', match: /certif|\bpix\b/, url: 'Parcours-vers-la-certification-2ff9b8a63963804480e4ece0c451597f',
+      mods: ['Mêmes bases que l’autonomie (débutant à avancé)', 'Tableurs (Google Sheets, LibreOffice Calc)', 'Tests de connaissances sur l’ordinateur'] },
+    { k: 'sante', l: 'Parcours santé', sub: 'Les démarches de santé en ligne', match: /sant[ée]|ameli|doctolib/, url: 'Parcours-sant-3a09b8a63963807784a5f9396bb0bc6c',
+      mods: ['Naviguer sur son compte Ameli', 'Découvrir Mon Espace Santé', 'Partager des données de santé', 'Prendre rendez-vous sur Doctolib', 'Faire une téléconsultation sur Doctolib'] },
+  ];
+  const ptypeOf = s => (s.format.key === 'cours' ? CATALOG.find(c => c.match.test(fold(s.cat + ' ' + s.title))) : null);
+  const followedTypes = () => state.prefs.ptypes || CATALOG.map(c => c.k);
+  const relevantType = s => { if (s.format.key !== 'cours') return true; const c = ptypeOf(s); return !c || followedTypes().includes(c.k); };
+  const relevant = s => isMine(s) || (relevantType(s) && actOf(s).k !== 'formation' && state.prefs.acts.includes(actOf(s).k) && state.prefs.sites.includes(siteKey(s)) && (s.open || state.prefs.showFull));
 
   const CSS = `
   :host{all:initial}
@@ -750,6 +769,8 @@
       return `<span class="cap" style="--c:${a.c}"><i></i>${esc(a.l)}${main}${other}</span>`;
     });
     const f = all.find(s => actOf(s).k === 'formation' && canTake(s));
+    const fresh = newCohorts();
+    pills.push(`<button class="cap form" data-a="ppage" style="background:#f5f3ff">${fresh.length ? `🆕 ${plural(fresh.length, 'nouveau parcours', 'nouveaux parcours')}` : '🧩 Parcours'} ›</button>`);
     pills.push(`<button class="cap form" data-a="formpage">🎓 Formations ›</button>`);
     return `<span class="pl-l">Prochaine place</span>${pills.join('')}`;
   }
@@ -811,10 +832,22 @@
     }
     return out;
   }
+  function newCohorts() {
+    const known = state.prefs.knownJobs;
+    if (!known) return [];
+    return [...(state.coh || new Map()).values()].filter(c => !known.includes(c.jobId) && relevantType(c.s0));
+  }
+  function markCohortsSeen() {
+    const ids = [...(state.coh || new Map()).keys()];
+    state.prefs.knownJobs = [...new Set([...(state.prefs.knownJobs || []), ...ids])].slice(-400);
+    savePrefs();
+  }
+
   function cohortTitle(s) {
     const base = cap(String(s.cat || 'Parcours').replace(/^parcours\s+(d['’]\s*)?/i, '').trim());
-    const n = /#\s?(\d+)/.exec(s.title);
-    return base + (n ? ` · #${n[1]}` : '');
+    const n = /#\s?(\d+)/.exec(s.title), y = /\b(20\d\d)\b/.exec(s.title);
+    // même numéro d'une année sur l'autre (ex. #56 2026 et #56 2027) : l'année lève l'ambiguïté
+    return base + (n ? ` · #${n[1]}${y && +y[1] !== new Date().getFullYear() ? ` (${y[1]})` : ''}` : '');
   }
   function cohortPlace(s) {
     if (s.loc.group === 'victoires' || s.loc.group === 'villette') return s.loc.label;
@@ -953,7 +986,8 @@
           <span class="k">🗓</span><span>${esc(periodText(c))}<br>${esc(c.rhythm)}</span>
           <span class="k">👥</span><span>Même groupe de personnes à chaque séance.${c.weekly ? ' Le numéro indique la semaine : le parcours a lieu plusieurs jours par semaine.' : ''}</span>
         </div>
-        ${desc ? `<h3>Ce qu’on y fait</h3><div class="desc">${esc(desc)}</div>` : ''}
+        ${desc ? `<h3>Infos de l’équipe</h3><div class="desc">${esc(desc)}</div>` : ''}
+        ${ptypeOf(c.s0) ? `<h3>Au programme</h3><ul style="margin:0;padding-left:18px;font-size:14.5px">${ptypeOf(c.s0).mods.map(m => `<li>${esc(m)}</li>`).join('')}</ul><a href="${RESS + ptypeOf(c.s0).url}" target="_blank" rel="noopener" style="font-size:13.5px">Fiches détaillées dans la Ressourcerie ↗</a>` : ''}
         <h3>Séances</h3>
         ${c.open > 1 ? `<button class="dchip" data-a="selall" data-v="${esc(c.jobId)}" style="margin-bottom:4px">Cocher toutes les séances libres (${c.open})</button>` : ''}
         <div>${rows}</div>
@@ -963,6 +997,28 @@
 
   function minePage() {
     return `<div class="body"><button class="back" data-a="closedetail">‹ Calendrier</button><h2>Mes créneaux</h2>${renderMine()}</div>`;
+  }
+
+  function parcoursPage() {
+    const all = [...(state.coh || new Map()).values()];
+    const fresh = new Set(newCohorts().map(c => c.jobId));
+    const followed = followedTypes();
+    let html = '<div class="note">Coche les parcours sur lesquels tu veux intervenir : le calendrier ne montrera qu’eux. Le planning 2027 des parcours arrive bientôt ; les nouvelles sessions seront marquées 🆕.</div>';
+    for (const c of CATALOG) {
+      const cs = all.filter(x => ptypeOf(x.s0) === c).sort((a, b) => a.fut[0].start - b.fut[0].start);
+      const rows = cs.map(x => `<button class="sess" style="all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;width:100%;padding:9px 2px;border-bottom:1px solid #f1f5f9" data-a="job" data-v="${esc(x.jobId)}">
+          <span>${fresh.has(x.jobId) ? '🆕 ' : ''}<b>${esc(x.title.replace(/^.*·\s*/, '') || x.title)}</b> · ${esc(x.place)}<br><span class="n">${esc(periodText(x))} · ${esc(x.rhythm)}</span></span>
+          <span class="pl ${x.open ? '' : 'full'}">${x.mineCount ? '✓ ' : ''}${x.open ? plural(x.open, 'place') : 'complet'}</span></button>`).join('');
+      html += `<div class="card">
+        <label class="opt" style="border:none;padding:0 0 4px;font-weight:700;font-size:17px"><input type="checkbox" data-a="ptype" data-v="${c.k}" ${followed.includes(c.k) ? 'checked' : ''}>${esc(c.l)}</label>
+        <div class="line muted">${esc(c.sub)}</div>
+        ${rows ? `<div style="margin-top:6px">${rows}</div>` : '<div class="line" style="margin-top:6px">Pas encore programmé.</div>'}
+        <details style="margin-top:8px"><summary style="cursor:pointer;font-size:14px;color:#1d4ed8">Au programme</summary><ul style="margin:6px 0 0;padding-left:18px;font-size:14px">${c.mods.map(m => `<li>${esc(m)}</li>`).join('')}</ul><a href="${RESS + c.url}" target="_blank" rel="noopener" style="font-size:13.5px">Fiches détaillées dans la Ressourcerie ↗</a></details>
+      </div>`;
+    }
+    const other = all.filter(x => !ptypeOf(x.s0));
+    if (other.length) html += `<h3>Autres parcours</h3>${other.map(x => `<button class="dchip" data-a="job" data-v="${esc(x.jobId)}">${esc(x.title)} · ${esc(x.place)}</button>`).join(' ')}`;
+    return `<div class="body"><button class="back" data-a="closedetail">‹ Calendrier</button><h2>Parcours</h2>${html}</div>`;
   }
 
   function formationsPage() {
@@ -1035,6 +1091,7 @@
     if (d && d.kind === 'mine') { sheet = minePage(); full = true; }
     if (d && d.kind === 'settings') sheet = settingsSheet();
     if (d && d.kind === 'formations') { sheet = formationsPage(); full = true; }
+    if (d && d.kind === 'parcours') { sheet = parcoursPage(); full = true; }
     const oldSheet = slot.querySelector('.sheet');
     const keep = oldSheet && state.lastDetail === JSON.stringify(d) ? oldSheet.scrollTop : 0;
     state.lastDetail = JSON.stringify(d);
@@ -1121,6 +1178,7 @@
       case 'goweek': state.cursor = startOfDay(new Date(+v)); render(); return;
       case 'gonext': { const s = state.shifts.find(x => x.id === v); if (s) { state.cursor = mondayOf(s.start); render(); openDetail({ kind: 'shift', id: v }); } return; }
       case 'minepage': state.confirm = null; state.stack = []; state.detail = { kind: 'mine' }; renderModal(); return;
+      case 'ppage': state.stack = []; state.detail = { kind: 'parcours' }; renderModal(); markCohortsSeen(); return;
       case 'formpage': state.stack = []; state.detail = { kind: 'formations' }; renderModal(); return;
       case 'settings': state.stack = []; state.detail = { kind: 'settings' }; renderModal(); return;
       case 'bannerClose': p.dismissedMsg = v; savePrefs(); renderModal(); return;
@@ -1145,6 +1203,7 @@
       case 'act': p.acts = toggle(p.acts, v, el.checked); break;
       case 'site': p.sites = toggle(p.sites, v, el.checked); break;
       case 'showfull': p.showFull = el.checked; break;
+      case 'ptype': p.ptypes = toggle(followedTypes(), v, el.checked); savePrefs(); render(); renderModal(); return;
       default: return;
     }
     savePrefs();
@@ -1242,6 +1301,7 @@
   }
 
   function onData() {
+    if (state.shifts && !state.prefs.knownJobs) { state.coh = new Map(cohorts().map(c => [c.jobId, c])); state.prefs.knownJobs = [...state.coh.keys()]; savePrefs(); }
     // ouvrir sur une semaine utile : si la semaine en cours n'a plus rien pour toi, aller à la suivante qui a quelque chose
     if (!state.weekChosen && state.shifts) {
       state.weekChosen = true;

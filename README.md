@@ -3,7 +3,9 @@
 Vue bénévole d'Emmaüs Connect, en web app (iPhone) ou en userscript (Mac) : **ta semaine en grille horaire**,
 comme un agenda, avec seulement tes activités et tes lieux (réglés une fois). Pour chaque activité, l'en-tête dit
 combien il reste de places cette semaine, ou quand est la prochaine. Un tap sur un créneau : détails et inscription.
-Une page « Mes créneaux » rassemble tes inscriptions, avec l'ajout à ton agenda. L'app s'ouvre instantanément sur
+Une page « Parcours » présente chaque type de parcours (programme d'après la Ressourcerie d'Emmaüs Connect,
+sessions programmées) et permet de choisir ceux que tu suis ; une page « Formations » liste les formations
+avec leur première date libre. Une page « Mes créneaux » rassemble tes inscriptions, avec l'ajout à ton agenda. L'app s'ouvre instantanément sur
 la dernière version connue, puis se met à jour.
 
 ## Installation sur iPhone / iPad (Safari)
