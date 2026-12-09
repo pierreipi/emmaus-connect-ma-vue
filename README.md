@@ -44,7 +44,13 @@ https://ma-vue-benevolat.vue-2e3208.workers.dev
 - Sur iPhone : ouvrir l'adresse dans Safari, Partager › Sur l'écran d'accueil, puis coller son lien
   de calendrier dans l'app installée.
 - Le lien reste sur l'appareil. La clé traverse le relais à chaque chargement, sans y être enregistrée.
-- Essai local : `node webapp/dev.mjs`, puis http://localhost:8787. Déploiement : `npx wrangler deploy` dans `webapp/`.
+- Essai local : `npm run dev`, puis http://localhost:8787. Déploiement : `npm run deploy`.
+
+## Développer
+
+`CLAUDE.md` décrit l'architecture, les données, les conventions et les tests (`npm install`, puis
+`npm run test:fake`, `test:real` en lecture seule, `test:mac`). Les tests utilisent le Chrome installé et un faux site
+pour toute inscription.
 
 ## Publier une nouvelle version
 
