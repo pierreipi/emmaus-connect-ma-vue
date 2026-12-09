@@ -5,6 +5,7 @@ comme un agenda, avec seulement tes activités et tes lieux (réglés une fois).
 quand est la prochaine place libre. Si tu suis plusieurs lieux, un sélecteur affiche un centre à la fois.
 Un tap sur un créneau : détails et inscription. Les parcours affichent leur avancement (« séance 9 sur 16 »,
 y compris pour le 50h dont le planning ne numérote que les semaines).
+Le détail d'un parcours dit qui l'anime, séance par séance quand ça change ou qu'il manque quelqu'un.
 La page « Parcours » liste les types de parcours (Initiation, Smartphone, Employabilité…) ; chacun ouvre ses
 sessions au planning et son programme d'après la Ressourcerie d'Emmaüs Connect. Les sessions nouvellement
 programmées sont signalées ; les types suivis se choisissent dans les réglages. Couleurs et polices suivent la

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Emmaüs Connect – Ma vue calendrier
 // @namespace    perso.emmaus-connect
-// @version      5.3.0
+// @version      5.4.0
 // @description  Ton calendrier de bénévole Emmaüs Connect en vue semaine : tes activités, tes lieux, tes créneaux, inscription en un geste.
 // @match        https://site.emmaus-connect.org/benevolat/s/*
 // @icon         https://raw.githubusercontent.com/pierreipi/emmaus-connect-ma-vue/main/webapp/public/icon.svg
@@ -971,6 +971,21 @@
     state.prefs.seenCohorts = [...new Set([...(state.prefs.seenCohorts || []), ...ids])].slice(-300);
     savePrefs();
   }
+  // Animateur·ice : l'inscrit·e sur la place « A/F » de chaque séance (peut changer d'une séance à l'autre).
+  // Les 50h n'ont pas de place A/F : leur référent·e salarié·e est dans le titre, « Parcours 50h #5 - 2026 (Victoires - Axelle) ».
+  const titleLead = s => { const p = ((/\(([^()]*)\)\s*$/.exec(s.title) || [])[1] || '').split(/\s[-–]\s/); return p.length > 1 ? p[p.length - 1].trim() : ''; };
+  function leadsOf(c) {
+    const fut = c.fut.filter(x => x.afWanted > 0 || x.animNames.length);
+    const names = [...new Set(fut.flatMap(x => x.animNames))];
+    const missing = fut.filter(x => !x.animNames.length).length;
+    return { names, missing, uniform: names.length <= 1 && !missing, ref: names.length || missing ? '' : titleLead(c.s0) };
+  }
+  function leadHtml(c) {
+    const l = leadsOf(c);
+    if (l.names.length) return `Animé par <b>${esc(l.names.join(', '))}</b>${l.missing ? `<br><small>${esc(plural(l.missing, 'séance'))} encore sans animateur·ice</small>` : ''}<br>`;
+    if (l.missing) return 'Animateur·ice pas encore trouvé·e<br>';
+    return l.ref ? `Référent·e : <b>${esc(l.ref)}</b><br>` : '';
+  }
   const periodText = c => c.start
     ? `Du ${fDayShort.format(c.start)} au ${fDayShort.format(c.end)}`
     : `Déjà commencé · jusqu’au ${fDayShort.format(c.end)}`;
@@ -1040,7 +1055,7 @@
         <div class="kv">
           <span class="k">🗓</span><span><b>${esc(cap(fLong.format(s.start)))}</b><br>${fTime.format(s.start)}–${fTime.format(s.end)} · arrive vers ${esc(arr.text)}</span>
           <span class="k">📍</span><span><b>${esc(s.loc.label)}</b>${s.loc.addr ? `<br><a href="${mapsUrl(s)}" target="_blank" rel="noopener">${esc(s.loc.addr)}</a>` : ''}${s.loc.link ? `<br><a href="${esc(s.loc.link)}" target="_blank" rel="noopener">Lien visio</a>` : ''}</span>
-          <span class="k">👥</span><span>${mine ? '<b>✓ Tu es inscrit·e</b><br>' : ''}${esc(vol)}${s.names.length ? `<br><small>Avec ${esc(s.names.join(', '))}</small>` : ''}</span>
+          <span class="k">👥</span><span>${mine ? '<b>✓ Tu es inscrit·e</b><br>' : ''}${esc(vol)}${s.animNames.length ? `<br>Animé par <b>${esc(s.animNames.join(', '))}</b>` : ''}${s.names.length ? `<br><small>Avec ${esc(s.names.join(', '))}</small>` : ''}</span>
           ${c ? `<span class="k">#</span><span>${esc(c.title)} · ${esc(seanceText(s, c))}</span>` : ''}
         </div>
         ${c ? `<button class="more" data-a="job" data-v="${esc(s.jobId)}">Tout le parcours : contenu et ${plural(c.fut.length, 'séance')} à venir →</button>` : ''}
@@ -1054,11 +1069,13 @@
   function jobSheet(c) {
     const now = new Date();
     const sel = state.sel;
+    const perRow = !leadsOf(c).uniform;
+    const rowLead = x => (!perRow || (!x.animNames.length && !x.afWanted) ? '' : x.animNames.join(', ') || 'sans animateur·ice');
     const desc = [...new Set([c.s0.shiftDesc, c.s0.jobDesc].filter(Boolean))].join('\n\n');
     const rows = c.list.map(x => {
       const mine = isMine(x), past = x.end < now, can = canTake(x);
       const box = can ? `<input type="checkbox" data-a="sel" data-v="${esc(x.id)}" ${sel.has(x.id) ? 'checked' : ''} aria-label="Choisir ${esc(fDayShort.format(x.start))}">` : `<span>${mine ? '✓' : ''}</span>`;
-      return `<label class="sess ${past ? 'past' : ''}">${box}<span><b>${esc(cap(fDayShort.format(x.start)))}</b> ${fTime.format(x.start)}–${fTime.format(x.end)}<br><span class="n">${esc(cap(seanceText(x, c)))}</span></span>${plHtml(x)}</label>`;
+      return `<label class="sess ${past ? 'past' : ''}">${box}<span><b>${esc(cap(fDayShort.format(x.start)))}</b> ${fTime.format(x.start)}–${fTime.format(x.end)}<br><span class="n">${esc([cap(seanceText(x, c)), rowLead(x)].filter(Boolean).join(' · '))}</span></span>${plHtml(x)}</label>`;
     }).join('');
     const nSel = [...sel].filter(id => c.list.some(x => x.id === id)).length;
     return `<div class="body">
@@ -1068,7 +1085,7 @@
         <div class="kv">
           <span class="k">📍</span><span><b>${esc(c.place)}</b>${c.s0.loc.addr ? `<br><a href="${mapsUrl(c.s0)}" target="_blank" rel="noopener">${esc(c.s0.loc.addr)}</a>` : ''}</span>
           <span class="k">🗓</span><span>${esc(periodText(c))}<br>${esc(c.rhythm)}${progressBar(c)}</span>
-          <span class="k">👥</span><span>Même groupe de personnes à chaque séance.</span>
+          <span class="k">👥</span><span>${leadHtml(c)}Même groupe de personnes à chaque séance.</span>
         </div>
         ${c.type ? `<h3>Au programme</h3>${programme(c.type)}` : ''}
         ${desc ? `<h3>Infos de l’équipe</h3><div class="desc">${esc(desc)}</div>` : ''}
